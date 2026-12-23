@@ -30,8 +30,8 @@ const GROUPS: Record<string, { title: string; summary: string }> = {
 	confidential: { title: "Confidential tools", summary: "Confidential transfers with Tongo." },
 };
 
-/** Text for MDX: outside code, `<` and `{` would start JSX. */
-const escape = (text: string): string => text.replaceAll(/[<{]/g, "\\$&");
+/** Text for MDX: outside code, `<` and `{` would start JSX, and a backslash would escape what follows. */
+const escape = (text: string): string => text.replaceAll(/[\\<{]/g, "\\$&");
 const cell = (text: string): string => escape(text).replaceAll("|", "\\|").replaceAll("\n", " ");
 
 function table(headers: string[], rows: string[][]): string {
