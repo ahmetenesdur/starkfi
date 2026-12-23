@@ -121,5 +121,6 @@ The maintainer releases as follows:
 3. Merge to `main`, then publish a GitHub release with the tag `v<version>`.
 4. `release.yml` checks that the tag is on `main` and matches `package.json`, runs the root checks, and builds and packs the npm package.
 5. Approve the `npm` deployment on the workflow run. A second job, the only one that can request npm's trusted publishing token, then verifies the tarball's SHA-256 and publishes it with provenance. It runs no code from the repository or its dependencies.
+6. When npm serves the new version, publish `server.json` to the [MCP registry](https://registry.modelcontextprotocol.io) with `mcp-publisher login github` and `mcp-publisher publish`. Check its texts first: a published version cannot be changed there.
 
 If the version is already on npm, the workflow skips the checks and publishes nothing.
