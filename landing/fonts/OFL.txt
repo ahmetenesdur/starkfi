@@ -1,6 +1,10 @@
-Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
-Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)
+Copyright 2021 The Hubot Sans Project Authors (https://github.com/github/hubot-sans), with Reserved Font Name "Hubot"
+Copyright 2022 The Mona Sans Project Authors (https://github.com/github/mona-sans), with Reserved Font Name "Mona"
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+
+starkfi-display.woff2 is a modified version of Hubot Sans, under another name as the license asks: one width
+(112 %), one weight (640), and only ASCII and common punctuation. The other two files are the Latin subsets
+that Google Fonts serves, unchanged.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
