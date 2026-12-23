@@ -11,9 +11,21 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
-    # The Node.js types stay on the oldest supported major, so newer APIs fail the typecheck.
     ignore:
+      # The Node.js types stay on the oldest supported major, so newer APIs fail the typecheck.
       - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
+      # typescript-eslint does not support TypeScript 7 yet.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
+      # starkzap works with one major version of each of these. They move when starkzap does.
+      - dependency-name: starknet
+        update-types: [version-update:semver-major]
+      - dependency-name: ethers
+        update-types: [version-update:semver-major]
+      - dependency-name: "@avnu/avnu-sdk"
+        update-types: [version-update:semver-major]
+      - dependency-name: "@fatsolutions/tongo-sdk"
         update-types: [version-update:semver-major]
     cooldown:
       default-days: 7
@@ -30,6 +42,10 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    ignore:
+      # typescript-eslint does not support TypeScript 7 yet.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
     cooldown:
       default-days: 7
     commit-message:
@@ -45,6 +61,10 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 3
+    ignore:
+      # typescript-eslint does not support TypeScript 7 yet.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
     cooldown:
       default-days: 7
     commit-message:
