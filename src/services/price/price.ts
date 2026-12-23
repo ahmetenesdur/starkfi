@@ -1,92 +1,127 @@
-import { Amount, type Token, type ChainId, type WalletInterface } from "starkzap";
+import { ChainId, type Address, type Token } from "starkzap";
+import { z } from "zod";
 import { ErrorCode, StarkfiError } from "../../lib/errors.js";
+import { fetchJson } from "../../lib/http.js";
+import { resolveToken, tokenAt } from "../tokens/tokens.js";
 
-interface PriceCacheEntry {
-	promise: Promise<number>;
-	timestamp: number;
-}
+const TTL_MS = 60_000;
+/** The API rejects longer lists. */
+const MAX_TOKENS = 50;
 
-const PRICE_CACHE_TTL_MS = 60_000;
-const MAX_PRICE_CACHE_SIZE = 50;
-const STABLECOIN_SYMBOLS = new Set(["USDC", "USDT"]);
+const market = z.object({ usd: z.number().positive() }).nullish();
+const pricesSchema = z.array(
+	z.object({ address: z.string(), starknetMarket: market, globalMarket: market })
+);
 
-const priceCache = new Map<string, PriceCacheEntry>();
+/** Which price counts when the one on Starknet and the one elsewhere differ. */
+export type PriceChoice = "starknet" | "highest" | "lowest";
 
-let activeWallet: WalletInterface | null = null;
-let activeChainId: ChainId | undefined;
+const cache = new Map<bigint, Record<PriceChoice, number> & { at: number }>();
 
-export function initPriceService(wallet: WalletInterface, chainId?: ChainId): void {
-	activeWallet = wallet;
+/**
+ * USD prices from AVNU, requested together. A token without a market is
+ * missing from the result: callers must treat that as unknown, never as zero.
+ * Stablecoins are priced like any other token, because they can lose their peg.
+ *
+ * What a token costs on Starknet counts, unless the caller has to be careful: where little
+ * is traded, anyone can move that price.
+ */
+export async function getUsdPrices(
+	tokens: readonly Pick<Token, "address">[],
+	chainId: ChainId,
+	choice: PriceChoice = "starknet"
+): Promise<Map<Address, number>> {
+	// Test tokens have no market.
+	if (!chainId.isMainnet()) return new Map();
+	const now = Date.now();
+	const stale = tokens.filter(({ address }) => {
+		const hit = cache.get(BigInt(address));
+		return isPriced(address, chainId) && (!hit || now - hit.at >= TTL_MS);
+	});
 
-	if (activeChainId !== chainId) {
-		activeChainId = chainId;
-		priceCache.clear();
+	const chunks: string[][] = [];
+	for (let i = 0; i < stale.length; i += MAX_TOKENS) {
+		chunks.push(stale.slice(i, i + MAX_TOKENS).map(({ address }) => address));
 	}
-}
-
-export function destroyPriceService(): void {
-	activeWallet = null;
-	activeChainId = undefined;
-	priceCache.clear();
-}
-
-export function clearPriceCache(): void {
-	priceCache.clear();
-}
-
-export async function getTokenUsdPrice(token: Token, chainId?: ChainId): Promise<number> {
-	if (STABLECOIN_SYMBOLS.has(token.symbol.toUpperCase())) {
-		return 1.0;
+	const replies = await Promise.all(
+		chunks.map((chunk) =>
+			fetchJson("https://starknet.impulse.avnu.fi/v3/tokens/prices", {
+				service: "AVNU price API",
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ tokens: chunk }),
+			})
+		)
+	);
+	for (const { address, starknetMarket, globalMarket } of replies.flatMap((reply) =>
+		pricesSchema.parse(reply)
+	)) {
+		const prices = crediblePrices(starknetMarket?.usd, globalMarket?.usd);
+		if (prices[0] === undefined) continue;
+		cache.set(BigInt(address), {
+			starknet: prices[0],
+			highest: Math.max(...prices),
+			lowest: Math.min(...prices),
+			at: now,
+		});
 	}
 
-	const cacheKey = token.address.toLowerCase();
-	const cached = priceCache.get(cacheKey);
-
-	if (cached && Date.now() - cached.timestamp < PRICE_CACHE_TTL_MS) {
-		return cached.promise;
-	}
-
-	// Evict oldest entry when at capacity (Map preserves insertion order)
-	if (priceCache.size >= MAX_PRICE_CACHE_SIZE) {
-		const oldest = priceCache.keys().next().value;
-		if (oldest) priceCache.delete(oldest);
-	}
-
-	const resolvedChainId = chainId ?? activeChainId;
-	const promise = fetchTokenPrice(token, resolvedChainId);
-	priceCache.set(cacheKey, { promise, timestamp: Date.now() });
-
-	// Auto-evict on rejection so the next caller retries immediately
-	promise.catch(() => priceCache.delete(cacheKey));
-
-	return promise;
+	return new Map(
+		tokens.flatMap(({ address }) => {
+			const hit = cache.get(BigInt(address));
+			// An expired price that could not be refreshed is unknown, not current.
+			return hit && now - hit.at < TTL_MS ? [[address, hit[choice]] as const] : [];
+		})
+	);
 }
 
-async function fetchTokenPrice(token: Token, chainId?: ChainId): Promise<number> {
-	if (!activeWallet) {
+/**
+ * The prices to go by, the one on Starknet first. When it is less than half or more than
+ * twice what the token costs elsewhere, hardly anyone trades it on Starknet, and the price
+ * means nothing: AAVE was at $0.002 there and at $90 elsewhere (2026-12).
+ */
+function crediblePrices(starknet: number | undefined, elsewhere: number | undefined): number[] {
+	if (starknet === undefined || elsewhere === undefined) {
+		return [starknet, elsewhere].filter((price) => price !== undefined);
+	}
+	const ratio = starknet / elsewhere;
+	return ratio < 0.5 || ratio > 2 ? [elsewhere] : [starknet, elsewhere];
+}
+
+/**
+ * Anyone can create a token, trade it with themselves at any price, and send a
+ * position in it to any account. So only tokens that StarkFi lists have a price.
+ */
+const isPriced = (address: string, chainId: ChainId): boolean => tokenAt(address, chainId) !== null;
+
+/**
+ * USD prices of tokens that pay network fees. Sepolia's have none of their own; their
+ * mainnet namesakes give the right order of magnitude there.
+ */
+export async function getGasTokenPrices<const T extends string>(
+	symbols: readonly T[]
+): Promise<Record<T, number>> {
+	const tokens = symbols.map((symbol) => resolveToken(symbol, ChainId.MAINNET));
+	const prices = await requireUsdPrices(tokens, ChainId.MAINNET);
+	return Object.fromEntries(
+		symbols.map((symbol, index) => [symbol, prices.get(tokens[index]!.address)!])
+	) as Record<T, number>;
+}
+
+/** Like getUsdPrices, for callers that cannot continue without every price. */
+export async function requireUsdPrices(
+	tokens: readonly Token[],
+	chainId: ChainId,
+	choice?: PriceChoice
+): Promise<Map<Address, number>> {
+	const prices = await getUsdPrices(tokens, chainId, choice);
+	const missing = tokens.filter(({ address }) => !prices.has(address)).map((t) => t.symbol);
+	if (missing.length > 0) {
 		throw new StarkfiError(
-			ErrorCode.SDK_NOT_INITIALIZED,
-			"Price service not initialised — call initPriceService() first."
+			ErrorCode.PRICE_UNAVAILABLE,
+			`No USD price for ${missing.join(", ")}, and this operation needs one.`,
+			{ tokens: missing }
 		);
 	}
-
-	try {
-		const { resolveToken } = await import("../tokens/tokens.js");
-		const usdc = resolveToken("USDC", chainId);
-
-		const oneUnit = Amount.parse("1", token);
-
-		const quote = await activeWallet.getQuote({
-			tokenIn: token,
-			tokenOut: usdc,
-			amountIn: oneUnit,
-		});
-
-		// amountOutBase is in USDC base units (6 decimals)
-		const price = Number(quote.amountOutBase) / 10 ** usdc.decimals;
-		return price > 0 ? price : 0;
-	} catch {
-		// Best-effort pricing — return 0 when unavailable
-		return 0;
-	}
+	return prices;
 }

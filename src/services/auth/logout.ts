@@ -1,10 +1,12 @@
 import { z } from "zod";
-import { apiLogout, sessionServerUrl } from "../api/client.js";
 import { ErrorCode, StarkfiError } from "../../lib/errors.js";
+import { apiLogout, sessionServerUrl } from "../api/client.js";
 import { clearSession, loadSession, sessionTokenExpiry } from "./session.js";
 
 export type LogoutOutcome =
 	| { status: "no-session" }
+	/** A local wallet: its keystore stays, `starkfi auth use` activates it again. */
+	| { status: "local"; address: string }
 	/** The server revoked every session token of the account. */
 	| { status: "revoked"; serverUrl: string }
 	/** The server already rejected the token (expired or revoked earlier). */
@@ -15,15 +17,19 @@ export type LogoutOutcome =
 const unavailableDetailsSchema = z.object({ reason: z.string() });
 
 /**
- * Revokes the session on the auth server that issued it, then deletes the local
- * session file. The local session is cleared whatever the server answers, so
- * logout always works offline; the outcome says whether revocation happened.
+ * Ends the session. An auth server session is first revoked on the server that
+ * issued it. The local session is cleared whatever the server answers, so logout
+ * always works offline; the outcome says whether revocation happened.
  */
 export async function logout(): Promise<LogoutOutcome> {
 	const session = loadSession();
 	if (!session) {
 		clearSession();
 		return { status: "no-session" };
+	}
+	if (session.type === "local") {
+		clearSession();
+		return { status: "local", address: session.address };
 	}
 
 	const serverUrl = sessionServerUrl(session);

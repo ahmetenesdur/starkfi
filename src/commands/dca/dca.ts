@@ -1,263 +1,172 @@
 import type { Command } from "commander";
-import { Amount } from "starkzap";
-import * as dcaService from "../../services/dca/dca.js";
-import { formatResult, formatTable } from "../../lib/format.js";
-import { outputResult, handleSimulationResult } from "../../lib/cli-helpers.js";
-import { resolveToken } from "../../services/tokens/tokens.js";
-import { simulateTransaction } from "../../services/simulate/simulate.js";
-import { withAuthenticatedWallet } from "../../lib/command-runner.js";
+import { queryCommand, transactionCommand } from "../../cli/run.js";
+import { formatAmount, formatAmountShort } from "../../lib/amounts.js";
+import { formatFields, formatTable, heading } from "../../lib/format.js";
 
-export function registerDcaCreateCommand(program: Command): void {
-	program
-		.command("dca-create")
-		.description("Create a recurring DCA (Dollar-Cost Averaging) buy order")
-		.argument("<amount>", "Total amount to sell across all cycles")
-		.argument("<sell_token>", "Token to sell (e.g. STRK, ETH)")
-		.argument("<buy_token>", "Token to buy (e.g. USDC, ETH)")
-		.option("--per-cycle <amount>", "Amount to sell per cycle (required)")
-		.option(
-			"--frequency <duration>",
-			"ISO 8601 duration between cycles (e.g. P1D=daily)",
-			"P1D"
-		)
-		.option("--provider <name>", "DCA provider: avnu or ekubo")
-		.option("--simulate", "Estimate fees and validate without executing")
-		.option("--json", "Output raw JSON")
-		.addHelpText(
-			"after",
-			"\nExamples:\n  $ starkfi dca-create 100 STRK USDC --per-cycle 10\n  $ starkfi dca-create 50 ETH USDC --per-cycle 5 --frequency P1W\n  $ starkfi dca-create 100 STRK USDC --per-cycle 10 --simulate"
-		)
-		.action(async (amount: string, sellToken: string, buyToken: string, opts) => {
-			if (!opts.perCycle) {
-				console.error(
-					"--per-cycle <amount> is required. This sets the amount sold each cycle."
-				);
-				process.exit(1);
-			}
+const PROVIDER_OPTION = ["--provider <name>", "avnu or ekubo"] as const;
 
-			await withAuthenticatedWallet(
-				"Creating DCA order...",
-				async (ctx) => {
-					if (opts.simulate) {
-						ctx.spinner.text = "Simulating DCA order...";
-						const sell = resolveToken(sellToken, ctx.chainId);
-						const buy = resolveToken(buyToken, ctx.chainId);
-						const sellAmount = Amount.parse(amount, sell);
-						const sellAmountPerCycle = Amount.parse(opts.perCycle, sell);
+export function registerDcaCommands(program: Command): void {
+	queryCommand<[amount: string, sell: string, buy: string], { provider?: string }>(
+		program
+			.command("dca-preview")
+			.description("Quote one cycle of a recurring buy at the current price")
+			.argument("<amount>", "Amount to sell per cycle")
+			.argument("<sell_token>", "Token to sell, such as STRK")
+			.argument("<buy_token>", "Token to buy, such as USDC")
+			.option(PROVIDER_OPTION[0], `${PROVIDER_OPTION[1]} (default: avnu)`)
+			.addHelpText(
+				"after",
+				`
+Examples:
+  $ starkfi dca-preview 10 STRK USDC
+  $ starkfi dca-preview 100 STRK ETH --provider ekubo --json`
+			),
+		async ({ app, args: [amountPerCycle, sellToken, buyToken], options, status }) => {
+			status("Getting a quote...");
+			const preview = await app.previewDca(await app.openWallet("public"), {
+				amountPerCycle,
+				sellToken,
+				buyToken,
+				provider: options.provider,
+			});
+			const { provider, sell, buy, priceImpactPercent, poolFeePercent } = preview;
+			return {
+				data: app.presentDcaPreview(preview),
+				text: formatFields({
+					provider,
+					sellAmountPerCycle: formatAmount(sell),
+					expectedOutput: formatAmount(buy),
+					priceImpact: priceImpactPercent === null ? "unknown" : `${priceImpactPercent}%`,
+					poolFee: poolFeePercent === null ? null : `${poolFeePercent}%, included above`,
+				}),
+			};
+		}
+	);
 
-						const builder = ctx.wallet.tx().dcaCreate({
-							sellToken: sell,
-							buyToken: buy,
-							sellAmount,
-							sellAmountPerCycle,
-							frequency: opts.frequency,
-							provider: opts.provider,
-						});
+	transactionCommand<
+		[amount: string, sell: string, buy: string],
+		{ perCycle: string; frequency: string; provider?: string; maxPriceImpact?: string }
+	>(
+		program
+			.command("dca-create")
+			.description("Buy a token at regular intervals")
+			.argument("<amount>", "Total to sell; a multiple of the amount per cycle")
+			.argument("<sell_token>", "Token to sell, such as STRK")
+			.argument("<buy_token>", "Token to buy, such as USDC")
+			.requiredOption("--per-cycle <amount>", "Amount to sell per cycle")
+			.option(
+				"--frequency <duration>",
+				"Time between cycles: PT1H (hourly), P1D (daily), P1W (weekly), ...",
+				"P1D"
+			)
+			.option(PROVIDER_OPTION[0], `${PROVIDER_OPTION[1]} (default: avnu)`)
+			.option(
+				"--max-price-impact <percent>",
+				"Refuse an order whose cycles lose this much of their value or more (default: 15)"
+			)
+			.addHelpText(
+				"after",
+				`
+Providers:
+  avnu   Buys once per cycle, 2 to 1000 times, every hour (PT1H) to every 30 days (P30D).
+         The tokens stay in your wallet until each purchase.
+  ekubo  Takes the total now and sells it evenly over cycles x frequency; any frequency.
+         Bought tokens stay in the order until you collect them with dca-cancel.
 
-						const sim = await simulateTransaction(builder, ctx.chainId);
+Examples:
+  $ starkfi dca-create 100 STRK USDC --per-cycle 10
+  $ starkfi dca-create 1200 USDC ETH --per-cycle 100 --frequency P1W --simulate`
+			),
+		({ app, ctx, args: [sellAmount, sellToken, buyToken], options }) =>
+			app.prepareDcaCreate(ctx, {
+				sellAmount,
+				sellToken,
+				buyToken,
+				amountPerCycle: options.perCycle,
+				frequency: options.frequency,
+				provider: options.provider,
+				maxPriceImpact: options.maxPriceImpact,
+			})
+	);
 
-						handleSimulationResult(sim, ctx.spinner, opts, {
-							sellAmount: `${amount} ${sellToken.toUpperCase()}`,
-							buyToken: buyToken.toUpperCase(),
-							perCycle: `${opts.perCycle} ${sellToken.toUpperCase()}`,
-							frequency: opts.frequency,
-						});
-						return;
-					}
+	queryCommand<
+		[],
+		{ status?: string; provider?: string; page: string; size: string; address?: string }
+	>(
+		program
+			.command("dca-list")
+			.description("List recurring buys")
+			.option("--status <status>", "Only ACTIVE, CLOSED or INDEXING orders")
+			.option(PROVIDER_OPTION[0], `${PROVIDER_OPTION[1]} (default: both)`)
+			.option("--page <number>", "Page, starting at 0", "0")
+			.option("--size <number>", "Orders per page and provider, up to 25", "20")
+			.option("-a, --address <address>", "Another account; needs no login")
+			.addHelpText(
+				"after",
+				`
+Status:
+  ACTIVE    Still buying
+  ENDED     Over, but the bought tokens wait in the order; collect them with dca-cancel
+  CLOSED    Completed or cancelled
+  INDEXING  Just created
 
-					const result = await dcaService.createDcaOrder(
-						ctx.wallet,
-						{
-							sellToken,
-							buyToken,
-							sellAmount: amount,
-							amountPerCycle: opts.perCycle,
-							frequency: opts.frequency,
-							provider: opts.provider,
-						},
-						ctx.chainId
-					);
+Ekubo orders have no cycles; that column shows the fee of their pool instead.
 
-					ctx.spinner.succeed("DCA order created");
-					outputResult(
-						{
-							sellAmount: `${amount} ${sellToken.toUpperCase()}`,
-							buyToken: buyToken.toUpperCase(),
-							perCycle: `${opts.perCycle} ${sellToken.toUpperCase()}`,
-							frequency: opts.frequency,
-							txHash: result.hash,
-							explorer: result.explorerUrl,
-						},
-						opts
-					);
-				},
-				{ onError: "DCA order creation failed" }
-			);
-		});
-}
-
-export function registerDcaListCommand(program: Command): void {
-	program
-		.command("dca-list")
-		.description("List DCA orders for the current wallet")
-		.option("--status <status>", "Filter by status: ACTIVE, CLOSED, INDEXING")
-		.option("--provider <name>", "Filter by provider: avnu or ekubo")
-		.option("--page <number>", "Page number (0-based)", "0")
-		.option("--json", "Output raw JSON")
-		.addHelpText(
-			"after",
-			"\nExamples:\n  $ starkfi dca-list\n  $ starkfi dca-list --status ACTIVE\n  $ starkfi dca-list --provider avnu --json"
-		)
-		.action(async (opts) => {
-			await withAuthenticatedWallet(
-				"Fetching DCA orders...",
-				async (ctx) => {
-					const result = await dcaService.listDcaOrders(ctx.wallet, {
-						status: opts.status as "ACTIVE" | "CLOSED" | "INDEXING" | undefined,
-						provider: opts.provider,
-						page: Number(opts.page),
-					});
-
-					ctx.spinner.stop();
-
-					if (result.content.length === 0) {
-						console.log("\n  No DCA orders found.\n");
-						return;
-					}
-
-					if (opts.json) {
-						console.log(
-							JSON.stringify(
-								{
-									orders: result.content.map((o) => ({
-										id: o.id,
-										orderAddress: o.orderAddress.toString(),
-										provider: o.providerId,
-										status: o.status,
-										sellToken: o.sellTokenAddress.toString(),
-										buyToken: o.buyTokenAddress.toString(),
-										frequency: o.frequency,
-										executedTrades: o.executedTradesCount,
-										startDate: o.startDate.toISOString(),
-										endDate: o.endDate.toISOString(),
-									})),
-									totalElements: result.totalElements,
-									page: result.pageNumber,
-									totalPages: result.totalPages,
-								},
-								null,
-								2
+Examples:
+  $ starkfi dca-list
+  $ starkfi dca-list --status ACTIVE --provider avnu --json`
+			),
+		async ({ app, options, status }) => {
+			status("Reading orders...");
+			const { address, ...request } = options;
+			const ctx = await app.openWallet("account", { address });
+			const list = await app.getDcaOrders(ctx, request);
+			const { orders, unavailable, more } = list;
+			return {
+				data: app.presentDcaOrders(list),
+				text: [
+					heading("Recurring buys"),
+					orders.length > 0
+						? formatTable(
+								["ID", "Sold", "Of", "Bought", "Cycles", "Ends", "Status"],
+								orders.map((order) => [
+									// The start of a UUID is enough for dca-cancel.
+									order.nftId ?? order.id.slice(0, 13),
+									formatAmountShort(order.sold, ""),
+									formatAmountShort(order.sellAmount),
+									formatAmountShort(order.bought),
+									order.cycles
+										? `${order.cycles.done}/${order.cycles.total}`
+										: `ekubo ${order.poolFeePercent}%`,
+									order.endDate.toISOString().slice(0, 10),
+									order.status,
+								])
 							)
-						);
-						return;
-					}
+						: "  No orders.",
+					...(more ? ["", `  More orders: --page ${Number(options.page) + 1}`] : []),
+					...(unavailable.length > 0
+						? ["", `  Could not be read: ${unavailable.join(", ")}`]
+						: []),
+				].join("\n"),
+			};
+		}
+	);
 
-					console.log(`\n  DCA Orders (${result.totalElements} total)\n`);
-
-					console.log(
-						formatTable(
-							["ID", "Order Address", "Provider", "Status", "Frequency", "Trades"],
-							result.content.map((o) => [
-								o.id.slice(0, 8),
-								o.orderAddress.toString(),
-								o.providerId,
-								o.status,
-								o.frequency,
-								`${o.executedTradesCount}/${o.iterations}`,
-							])
-						)
-					);
-					console.log();
-				},
-				{ ensureDeployed: false, onError: "Failed to fetch DCA orders" }
-			);
-		});
-}
-
-export function registerDcaCancelCommand(program: Command): void {
-	program
-		.command("dca-cancel")
-		.description("Cancel an active DCA order")
-		.argument("<order_id>", "DCA order ID to cancel")
-		.option("--provider <name>", "DCA provider: avnu or ekubo")
-		.option("--json", "Output raw JSON")
-		.addHelpText(
-			"after",
-			"\nExamples:\n  $ starkfi dca-cancel 687cfb07\n  $ starkfi dca-cancel 0x04f8… --provider avnu"
-		)
-		.action(async (orderIdOrAddress: string, opts) => {
-			await withAuthenticatedWallet(
-				"Cancelling DCA order...",
-				async (ctx) => {
-					const isAddress = orderIdOrAddress.startsWith("0x");
-
-					const result = await dcaService.cancelDcaOrder(ctx.wallet, {
-						orderId: isAddress ? undefined : orderIdOrAddress,
-						orderAddress: isAddress ? orderIdOrAddress : undefined,
-						provider: opts.provider,
-					});
-
-					ctx.spinner.succeed("DCA order cancelled");
-					outputResult(
-						{
-							orderId: orderIdOrAddress,
-							txHash: result.hash,
-							explorer: result.explorerUrl,
-						},
-						opts
-					);
-				},
-				{ onError: "DCA cancellation failed" }
-			);
-		});
-}
-
-export function registerDcaPreviewCommand(program: Command): void {
-	program
-		.command("dca-preview")
-		.description("Preview a single DCA cycle — shows expected buy amount and price impact")
-		.argument("<amount>", "Amount to sell per cycle")
-		.argument("<sell_token>", "Token to sell (e.g. STRK, ETH)")
-		.argument("<buy_token>", "Token to buy (e.g. USDC, ETH)")
-		.option("--provider <name>", "DCA provider: avnu or ekubo")
-		.option("--json", "Output raw JSON")
-		.addHelpText(
-			"after",
-			"\nExamples:\n  $ starkfi dca-preview 10 STRK USDC\n  $ starkfi dca-preview 0.1 ETH USDC --provider ekubo --json"
-		)
-		.action(async (amount: string, sellToken: string, buyToken: string, opts) => {
-			await withAuthenticatedWallet(
-				"Fetching DCA cycle preview...",
-				async (ctx) => {
-					const quote = await dcaService.previewDcaCycle(
-						ctx.wallet,
-						{
-							sellToken,
-							buyToken,
-							amountPerCycle: amount,
-							provider: opts.provider,
-						},
-						ctx.chainId
-					);
-
-					ctx.spinner.stop();
-
-					const data = {
-						sellPerCycle: `${amount} ${sellToken.toUpperCase()}`,
-						expectedOutputBase: quote.amountOutBase.toString(),
-						buyToken: buyToken.toUpperCase(),
-						provider: quote.provider,
-						priceImpactBps: quote.priceImpactBps?.toString() ?? null,
-					};
-
-					if (opts.json) {
-						console.log(JSON.stringify(data, null, 2));
-						return;
-					}
-
-					console.log(formatResult(data));
-				},
-				{ ensureDeployed: false, onError: "DCA preview failed" }
-			);
-		});
+	transactionCommand<[orderId: string], { provider?: string }>(
+		program
+			.command("dca-cancel")
+			.description("Cancel a recurring buy; at Ekubo this also pays out what it holds")
+			.argument("<order_id>", "ID from dca-list, or the order address (AVNU)")
+			.option(PROVIDER_OPTION[0], `${PROVIDER_OPTION[1]} (default: told by the ID)`)
+			.addHelpText(
+				"after",
+				`
+Examples:
+  $ starkfi dca-cancel 8c0d0035-da51-4c92-9700-72bf0c5bdaed
+  $ starkfi dca-cancel 0x04f8... --simulate
+  $ starkfi dca-cancel 2292471`
+			),
+		({ app, ctx, args: [order], options }) =>
+			app.prepareDcaCancel(ctx, { order, provider: options.provider })
+	);
 }

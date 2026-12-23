@@ -1,162 +1,223 @@
-import type { WalletInterface, FeeMode, LoggerConfig } from "starkzap";
+import { config as starknetConfig, LibraryError, type PaymasterOptions } from "starknet";
 import {
-	StarkZap,
-	OnboardStrategy,
-	VesuLendingProvider,
+	accountPresets,
+	AvnuDcaProvider,
 	AvnuSwapProvider,
 	EkuboSwapProvider,
-	AvnuDcaProvider,
-	EkuboDcaProvider,
 	fromAddress,
+	PrivySigner,
+	StarkZap,
+	VesuLendingProvider,
+	type Address,
+	type ChainId,
+	type FeeMode,
+	type Logger,
+	type SignerInterface,
+	type WalletInterface,
 } from "starkzap";
-import type { Session } from "../auth/session.js";
-import { ConfigService } from "../config/config.js";
+import { z } from "zod";
+import { ErrorCode, StarkfiError } from "../../lib/errors.js";
+import { cachedFetch } from "../../lib/http.js";
 import type { Network } from "../../lib/types.js";
-import { resolveNetwork, resolveChainId } from "../../lib/resolve-network.js";
-import { initPriceService } from "../price/price.js";
 import { apiSignHash, authServerFetch, sessionServerUrl } from "../api/client.js";
-
-import {
-	AVNU_PAYMASTER_URL,
-	AVNU_PAYMASTER_SEPOLIA_URL,
-	AVNU_PAYMASTER_API_KEY,
-	GAS_TOKEN_ADDRESSES,
-	DEFAULT_GAS_TOKEN,
-} from "./config.js";
+import type { Session } from "../auth/session.js";
+import type { FeeSetting, Settings } from "../config/settings.js";
+import { rpcFetch } from "../rpc/fetch.js";
+import { isSubmission, submitOnce } from "../rpc/submission.js";
+import { resolveToken } from "../tokens/tokens.js";
+import { SIGNATURE_VALID_SECONDS } from "../tx/paymaster.js";
+import { LocalSigner } from "../wallet/local.js";
 
 export type StarkZapWallet = WalletInterface;
 
-export function resolveFeeModeConfig(
-	gasfreeMode: boolean,
-	gasToken: string | undefined
-): {
-	feeMode: FeeMode;
-	needsPaymaster: boolean;
-} {
-	// Gasfree mode: developer-sponsored via paymaster, no gas token required
-	if (gasfreeMode) {
-		return { feeMode: { type: "paymaster" }, needsPaymaster: true };
-	}
+// Starkzap builds its RPC provider without a fetch option; starknet.js takes it from here.
+starknetConfig.set("fetch", rpcFetch);
+// starknet.js logs INFO to stdout, which carries command results and the MCP protocol.
+starknetConfig.set("logLevel", "ERROR");
+// Errors thrown by the fetch functions given to starknet.js pass through its RPC and
+// paymaster clients. Those rethrow LibraryErrors as they are, but reduce any other
+// error to its message; code and details, and with them the exit code, would be lost.
+Object.setPrototypeOf(StarkfiError.prototype, LibraryError.prototype);
 
-	// Gasless mode: user pays via ERC-20 token through paymaster
-	const resolvedToken = gasToken ?? DEFAULT_GAS_TOKEN;
-	const gasTokenAddress =
-		GAS_TOKEN_ADDRESSES[resolvedToken.toUpperCase()] ?? GAS_TOKEN_ADDRESSES["STRK"];
+const AVNU_PAYMASTER_URLS: Record<Network, string> = {
+	mainnet: "https://starknet.paymaster.avnu.fi",
+	sepolia: "https://sepolia.paymaster.avnu.fi",
+};
+
+/** Longer than the auth server waits for AVNU (30 s), so that its own answer arrives first. */
+const PAYMASTER_TIMEOUT_MS = 45_000;
+
+/** STARKFI_DEBUG=1 prints the SDK's diagnostics to stderr; stdout stays machine-readable. */
+const stderrLogger: Logger = {
+	debug: (...args) => console.error(...args),
+	info: (...args) => console.error(...args),
+	warn: (...args) => console.error(...args),
+	error: (...args) => console.error(...args),
+};
+
+export function createSdk(settings: Settings, session: Session | null): StarkZap {
+	return new StarkZap({
+		network: settings.network,
+		rpcUrl: settings.rpcUrl,
+		...(settings.fees.mode === "direct"
+			? {}
+			: { paymaster: paymasterOptions(settings.network, session) }),
+		...(process.env.STARKFI_DEBUG
+			? { logging: { logger: stderrLogger, logLevel: "debug" as const } }
+			: {}),
+	});
+}
+
+/**
+ * Privy sessions reach the paymaster through their auth server, which holds the
+ * credits for sponsored gas. Local wallets talk to AVNU directly; that needs an
+ * API key only for sponsored gas.
+ */
+function paymasterOptions(network: Network, session: Session | null): PaymasterOptions {
+	if (session?.type === "privy") {
+		const baseUrl = sessionServerUrl(session);
+		return {
+			nodeUrl: `${baseUrl}/paymaster`,
+			headers: { Authorization: `Bearer ${session.token}` },
+			// Reports an unreachable or replaced auth server clearly instead of a
+			// JSON-RPC parse error from the paymaster client.
+			baseFetch: (input: string | URL | Request, init?: RequestInit) =>
+				authServerFetch(baseUrl, input, { ...init, timeoutMs: PAYMASTER_TIMEOUT_MS, send }),
+		};
+	}
+	const apiKey = process.env.AVNU_PAYMASTER_API_KEY;
 	return {
-		feeMode: { type: "paymaster", gasToken: fromAddress(gasTokenAddress) },
-		needsPaymaster: true,
+		nodeUrl: AVNU_PAYMASTER_URLS[network],
+		...(apiKey ? { headers: { "x-paymaster-api-key": apiKey } } : {}),
+		baseFetch: async (input: string | URL | Request, init?: RequestInit) => {
+			let response: Response;
+			try {
+				const signal = AbortSignal.timeout(PAYMASTER_TIMEOUT_MS);
+				response = await send(input, { ...init, signal });
+			} catch (error) {
+				if (error instanceof StarkfiError) throw error;
+				throw paymasterUnavailable("no connection", error);
+			}
+			// starknet.js would report how it stumbled over a web page.
+			const body: unknown = await response
+				.clone()
+				.json()
+				.catch(() => undefined);
+			if (response.status === 429 || !rpcAnswerSchema.safeParse(body).success) {
+				throw paymasterUnavailable(`HTTP ${response.status}`);
+			}
+			return response;
+		},
 	};
 }
 
-/** The auth server that sponsors and relays paymaster calls for a session. */
-export interface AuthServerSession {
-	baseUrl: string;
-	token: string;
+/** Accepts whatever submitOnce() does, or a transaction that was taken would count as not sent. */
+const rpcAnswerSchema = z.union([
+	z.object({ result: z.looseObject({}) }),
+	z.object({ error: z.looseObject({ code: z.number() }) }),
+]);
+
+function paymasterUnavailable(reason: string, cause?: unknown): StarkfiError {
+	return new StarkfiError(
+		ErrorCode.PROVIDER_UNAVAILABLE,
+		`AVNU's paymaster is unavailable (${reason}), so nothing was sent. Try again later, or pay ` +
+			"fees in STRK without it: 'starkfi config set-gas-token direct'.",
+		{ service: "paymaster" },
+		{ cause }
+	);
 }
 
-export function createSDK(
-	network: Network = "mainnet",
-	rpcUrl?: string,
-	needsPaymaster = false,
-	authServer?: AuthServerSession,
-	logging?: LoggerConfig
-): StarkZap {
-	const config: ConstructorParameters<typeof StarkZap>[0] = { network };
-	if (rpcUrl) config.rpcUrl = rpcUrl;
+/** Carries the paymaster client's requests, which are JSON-RPC and never batched. */
+const send: typeof fetch = (input, init) => {
+	const { method } = JSON.parse(String(init?.body)) as { method: string };
+	return isSubmission(method)
+		? submitOnce(
+				() => fetch(input, init),
+				`for ${SIGNATURE_VALID_SECONDS / 60} minutes after it was signed`
+			)
+		: fetch(input, init);
+};
 
-	if (needsPaymaster) {
-		const defaultUrl = network === "sepolia" ? AVNU_PAYMASTER_SEPOLIA_URL : AVNU_PAYMASTER_URL;
-		config.paymaster = {
-			nodeUrl: authServer ? `${authServer.baseUrl}/paymaster` : defaultUrl,
-			...(AVNU_PAYMASTER_API_KEY ? { apiKey: AVNU_PAYMASTER_API_KEY } : {}),
-			...(authServer
-				? {
-						headers: { Authorization: `Bearer ${authServer.token}` },
-						// Report an unreachable or replaced auth server clearly instead of
-						// a JSON-RPC parse error from the paymaster client.
-						baseFetch: (input: RequestInfo | URL, init?: RequestInit) =>
-							authServerFetch(
-								authServer.baseUrl,
-								typeof input === "string"
-									? input
-									: input instanceof URL
-										? input.href
-										: input.url,
-								init
-							),
-					}
-				: {}),
-		};
+export function feeModeOf(fees: FeeSetting, chainId: ChainId): FeeMode {
+	switch (fees.mode) {
+		case "direct":
+			return "user_pays";
+		case "gasfree":
+			return { type: "paymaster" };
+		case "gasless":
+			return { type: "paymaster", gasToken: resolveToken(fees.token, chainId).address };
 	}
-
-	// StarkZap v3 native logging — forward SDK diagnostics when verbose mode enabled
-	if (logging) {
-		config.logging = logging;
-	}
-
-	return new StarkZap(config);
 }
 
-export async function connectWallet(sdk: StarkZap, session: Session): Promise<WalletInterface> {
-	const configService = ConfigService.getInstance();
-	const gasfreeMode = configService.get("gasfreeMode") === true;
-	const gasToken = configService.get("gasToken") as string | undefined;
-	const { feeMode } = resolveFeeModeConfig(gasfreeMode, gasToken);
+/** Opens an account that can be read but not signed for. */
+const readOnlySigner: SignerInterface = {
+	getPubKey: () => Promise.resolve("0x1"),
+	signRaw: () =>
+		Promise.reject(
+			new StarkfiError(ErrorCode.AUTH_REQUIRED, "This account is open for reading only.")
+		),
+};
 
-	const { wallet } = await sdk.onboard({
-		strategy: OnboardStrategy.Privy,
-		privy: {
-			resolve: async () => ({
-				walletId: session.walletId,
-				publicKey: session.publicKey,
-				// Sign through StarkFi's API client rather than the SDK's built-in
-				// serverUrl fetch, so auth server outages surface as one clear error.
-				rawSign: (walletId: string, hash: string) => apiSignHash(session, walletId, hash),
-			}),
-		},
-		accountPreset: "argentXV050",
-		feeMode,
-		deploy: "never",
+/** Starkzap wallets always have an address; public reads never use it. */
+const PLACEHOLDER_ADDRESS = fromAddress("0x1");
+
+/**
+ * Shared cache for protocol APIs. Starkzap asks them once per item it looks up,
+ * and market data changes slowly enough for a command or a burst of tool calls.
+ */
+export const protocolFetch = cachedFetch(60_000);
+
+/**
+ * Connects the account the settings describe: the session's own account, a
+ * watched address (read-only), or no particular account at all.
+ */
+export async function connectAccount(
+	sdk: StarkZap,
+	fees: FeeSetting,
+	session: Session | null,
+	chainId: ChainId,
+	watched?: Address
+): Promise<StarkZapWallet> {
+	const wallet = await sdk.connectWallet({
+		feeMode: feeModeOf(fees, chainId),
+		...accountOf(session, watched),
 	});
 
-	wallet.lending().registerProvider(new VesuLendingProvider(), true);
-
-	wallet.registerSwapProvider(new AvnuSwapProvider());
+	wallet.lending().registerProvider(new VesuLendingProvider({ fetcher: protocolFetch }), true);
+	wallet.registerSwapProvider(new AvnuSwapProvider(), true);
 	wallet.registerSwapProvider(new EkuboSwapProvider());
-	wallet.setDefaultSwapProvider("avnu");
-
-	wallet.dca().registerProvider(new AvnuDcaProvider());
-	wallet.dca().registerProvider(new EkuboDcaProvider());
-	wallet.dca().setDefaultProvider("avnu");
+	wallet.dca().registerProvider(new AvnuDcaProvider(), true);
+	// The options of the first call stick to the wallet.
+	if (chainId.isMainnet()) wallet.troves({ fetcher: protocolFetch });
 
 	return wallet;
 }
 
-export interface SDKAndWallet {
-	sdk: StarkZap;
-	wallet: WalletInterface;
-}
-
-export async function initSDKAndWallet(session: Session): Promise<SDKAndWallet> {
-	const configService = ConfigService.getInstance();
-	const rpcUrl = configService.get("rpcUrl") as string | undefined;
-	const gasfreeMode = configService.get("gasfreeMode") === true;
-	const gasToken = configService.get("gasToken") as string | undefined;
-
-	const { needsPaymaster } = resolveFeeModeConfig(gasfreeMode, gasToken);
-
-	const network = resolveNetwork(session);
-
-	const sdk = createSDK(
-		network,
-		rpcUrl,
-		needsPaymaster,
-		{ baseUrl: sessionServerUrl(session), token: session.token },
-		configService.get("verbose") === true ? { logger: console, logLevel: "debug" } : undefined
-	);
-	const wallet = await connectWallet(sdk, session);
-
-	initPriceService(wallet, resolveChainId(session));
-
-	return { sdk, wallet };
+function accountOf(session: Session | null, watched?: Address) {
+	if (watched || !session) {
+		return {
+			account: { signer: readOnlySigner },
+			accountAddress: watched ?? PLACEHOLDER_ADDRESS,
+		};
+	}
+	if (session.type === "local") {
+		return {
+			account: {
+				signer: new LocalSigner(session),
+				accountClass: accountPresets[session.accountClass],
+			},
+			accountAddress: fromAddress(session.address),
+		};
+	}
+	return {
+		// The address follows from the public key; see getSession().
+		account: {
+			signer: new PrivySigner({
+				walletId: session.walletId,
+				publicKey: session.publicKey,
+				rawSign: (walletId, messageHash) => apiSignHash(session, walletId, messageHash),
+			}),
+			accountClass: accountPresets.argentXV050,
+		},
+	};
 }

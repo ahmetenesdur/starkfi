@@ -1,135 +1,110 @@
 import chalk from "chalk";
-import ora from "ora";
 import { blue, mint, slate } from "./brand.js";
-import { parseStarknetError } from "./parse-starknet-error.js";
 
-function hyperlink(text: string, url: string): string {
-	return `\x1b]8;;${url}\x07${text}\x1b]8;;\x07`;
+/** Words that keep their capitals when a field name becomes a label. */
+const ACRONYMS: Record<string, string> = {
+	apr: "APR",
+	apy: "APY",
+	dca: "DCA",
+	id: "ID",
+	ltv: "LTV",
+	lst: "LST",
+	rpc: "RPC",
+	tvl: "TVL",
+	tx: "Tx",
+	url: "URL",
+	usd: "USD",
+};
+
+/** "estimatedFeeUsd" becomes "Estimated fee USD". */
+function label(key: string): string {
+	const words = key
+		.replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+		.toLowerCase()
+		.split(/[ _-]+/);
+	const text = words.map((word) => ACRONYMS[word] ?? word).join(" ");
+	return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-// Semantic color by key name for formatResult values.
-function colorizeValue(key: string, value: string): string {
-	if (key === "explorer") return chalk.dim(hyperlink(value, value));
-	if (key === "txHash") return blue.dim(value);
-	if (key === "revertReason") return chalk.red(value);
-	if (key === "mode" && value.includes("SIMULATION")) return chalk.yellow(value);
-	if (/fee/i.test(key) && !/usd/i.test(key)) return chalk.yellow(value);
-	if (/usd/i.test(key)) return mint(value);
+function colorize(key: string, value: string): string {
+	if (/explorer|url|docs/i.test(key)) return blue.underline(value);
+	if (/hash|address/i.test(key)) return blue(value);
+	if (/revert|blocked|error/i.test(key)) return chalk.red(value);
+	if (/note|mode/i.test(key)) return chalk.yellow(value);
+	if (/usd|total/i.test(key)) return mint(value);
 	return chalk.white(value);
 }
 
-function bigintReplacer(_key: string, value: unknown): unknown {
-	return typeof value === "bigint" ? value.toString() : value;
+function display(value: unknown): string {
+	if (Array.isArray(value)) {
+		const items = value.map(display);
+		const areSentences = items.every((item) => item.endsWith("."));
+		return items.join(areSentences ? " " : ", ");
+	}
+	if (typeof value === "object" && value !== null) {
+		const { action, ...fields } = value as Record<string, unknown>;
+		const entries = Object.entries(fields).filter(
+			([, field]) => field !== undefined && field !== null
+		);
+		// Pairs such as { amount, token } read well without names; longer objects need them.
+		const text = entries
+			.map(([key, field]) =>
+				entries.length > 2
+					? `${label(key).toLowerCase()} ${display(field)}`
+					: display(field)
+			)
+			.join(entries.length > 2 ? ", " : " ");
+		return typeof action === "string" ? `${action}: ${text}` : text;
+	}
+	return typeof value === "boolean" ? (value ? "yes" : "no") : String(value);
 }
 
-export function formatResult(data: Record<string, unknown>, options?: { json?: boolean }): string {
-	if (options?.json) {
-		return JSON.stringify(data, bigintReplacer, 2);
-	}
-
-	const keys = Object.keys(data);
-	// Dynamic label width — auto-sizes to prevent truncation
-	const labelWidth = Math.max(12, ...keys.map((k) => k.length)) + 2;
-
-	return Object.entries(data)
-		.map(([key, value]) => {
-			const label = chalk.dim(key.padEnd(labelWidth));
-			const val =
-				typeof value === "string" || typeof value === "number"
-					? colorizeValue(key, String(value))
-					: chalk.dim(JSON.stringify(value, bigintReplacer));
-			return `  ${label}${val}`;
-		})
+/**
+ * Aligned "Label  value" lines. Lists of objects get one line each. Fields that are
+ * null, undefined or empty are left out.
+ */
+export function formatFields(fields: Record<string, unknown>): string {
+	const rows = Object.entries(fields)
+		.filter(
+			([, value]) =>
+				value !== null &&
+				value !== undefined &&
+				!(Array.isArray(value) && value.length === 0)
+		)
+		.flatMap(([key, value]) => {
+			const isObjectList =
+				Array.isArray(value) && value.some((item) => typeof item === "object");
+			const lines = isObjectList ? value.map(display) : [display(value)];
+			return lines.map((line, index) => ({ key, name: index === 0 ? label(key) : "", line }));
+		});
+	const width = Math.max(0, ...rows.map(({ name }) => name.length));
+	return rows
+		.map(({ key, name, line }) => `  ${chalk.dim(name.padEnd(width))}  ${colorize(key, line)}`)
 		.join("\n");
 }
 
-// Convert Starknet receipt actual_fee ({amount, unit}) to readable format.
-export function formatActualFee(rawFee: unknown, fallback = "N/A"): string {
-	if (!rawFee) return fallback;
-	if (typeof rawFee === "object" && rawFee !== null && "amount" in rawFee) {
-		const fee = rawFee as { amount: string; unit: string };
-		const value = BigInt(fee.amount);
-		const whole = value / BigInt(10 ** 18);
-		const frac = value % BigInt(10 ** 18);
-		const fracStr = frac.toString().padStart(18, "0").slice(0, 6);
-		return `${whole}.${fracStr} STRK`;
-	}
-	return String(rawFee);
-}
-
-export function formatError(error: unknown): string {
-	const msg = error instanceof Error ? error.message : String(error);
-	const parsed = parseStarknetError(msg);
-	return chalk.red(`✖ ${parsed}`);
-}
-
 export function formatTable(headers: string[], rows: string[][]): string {
-	const colWidths = headers.map((h, colIdx) =>
-		Math.max(h.length, ...rows.map((r) => (r[colIdx] ?? "").length))
+	const widths = headers.map((header, column) =>
+		Math.max(header.length, ...rows.map((row) => (row[column] ?? "").length))
 	);
+	const line = (cells: string[], style: (cell: string, column: number) => string) =>
+		`  ${cells.map((cell, column) => style(cell.padEnd(widths[column]!), column)).join("  ")}`.trimEnd();
 
-	const headerLine =
-		"  " + headers.map((h, i) => chalk.bold.white(h.padEnd(colWidths[i]))).join("  ");
-	const separator = "  " + colWidths.map((w) => chalk.dim("─".repeat(w))).join("  ");
-
-	const dataLines = rows.map((row, rowIdx) => {
-		const isEven = rowIdx % 2 === 0;
-		return (
-			"  " +
-			row
-				.map((cell, colIdx) => {
-					const padded = (cell ?? "").padEnd(colWidths[colIdx]);
-					if (colIdx === 0) return chalk.white(padded);
-					return isEven ? slate(padded) : chalk.dim(padded);
-				})
-				.join("  ")
-		);
-	});
-
-	return [headerLine, separator, ...dataLines].join("\n");
+	return [
+		line(headers, (cell) => chalk.bold.white(cell)),
+		line(
+			widths.map((width) => "─".repeat(width)),
+			(cell) => chalk.dim(cell)
+		),
+		...rows.map((row) =>
+			line(
+				headers.map((_, column) => row[column] ?? ""),
+				(cell, column) => (column === 0 ? chalk.white(cell) : slate(cell))
+			)
+		),
+	].join("\n");
 }
 
-export function success(msg: string): string {
-	return mint.bold(`✔ ${msg}`);
-}
-
-export function warn(msg: string): string {
-	return chalk.yellow(`⚠ ${msg}`);
-}
-
-export function createSpinner(text: string) {
-	if (!process.stdout.isTTY) {
-		return new NonTtySpinner(text);
-	}
-	return ora({ text, spinner: "dots" });
-}
-
-// Minimal shim for non-TTY environments (CI, piped output).
-class NonTtySpinner {
-	text: string;
-	constructor(initialText: string) {
-		this.text = initialText;
-	}
-	start(): this {
-		return this;
-	}
-	stop(): this {
-		return this;
-	}
-	succeed(msg: string): this {
-		console.log(success(msg));
-		return this;
-	}
-	fail(msg: string): this {
-		console.error(formatError(new Error(msg)));
-		return this;
-	}
-	info(msg: string): this {
-		console.log(blue(`ℹ ${msg}`));
-		return this;
-	}
-	warn(msg: string): this {
-		console.log(chalk.yellow(`⚠ ${msg}`));
-		return this;
-	}
+export function heading(text: string): string {
+	return `\n  ${chalk.bold(text)}\n`;
 }

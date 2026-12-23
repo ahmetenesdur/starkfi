@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ErrorCode, StarkfiError } from "../../lib/errors.js";
-import { STARKFI_API_URL_DEFAULT } from "../../lib/config.js";
+import { parseHttpUrl } from "../../lib/validation.js";
 
 /**
  * Client for the StarkFi auth server (`server/`): email OTP login, transaction
@@ -14,13 +14,27 @@ import { STARKFI_API_URL_DEFAULT } from "../../lib/config.js";
  */
 
 const API_REQUEST_TIMEOUT_MS = 30_000;
+/** The server asks Privy twice, with up to 10 s each. */
+const SIGN_TIMEOUT_MS = 25_000;
 
 export const SELF_HOSTING_GUIDE_URL =
 	"https://docs.starkfi.app/docs/authentication#self-hosting-the-auth-server";
 
-/** The auth server new logins use: STARKFI_API_URL, or the hosted default. */
+/**
+ * The auth server that new logins use. There is no default: whoever runs the server can
+ * sign for its users, so they have to choose it.
+ */
 export function authServerUrl(): string {
-	return (process.env.STARKFI_API_URL ?? STARKFI_API_URL_DEFAULT).replace(/\/+$/, "");
+	const { STARKFI_API_URL } = process.env;
+	if (!STARKFI_API_URL) {
+		throw new StarkfiError(
+			ErrorCode.INVALID_CONFIG,
+			"A login needs an auth server, and none is set. For a wallet on this machine, which " +
+				"needs none, run 'starkfi auth create'. To use a server that you or someone you trust " +
+				`runs, set STARKFI_API_URL to its address: ${SELF_HOSTING_GUIDE_URL}`
+		);
+	}
+	return parseHttpUrl(STARKFI_API_URL, "STARKFI_API_URL");
 }
 
 /**
@@ -31,21 +45,19 @@ export function sessionServerUrl(session: { serverUrl: string }): string {
 	return session.serverUrl.replace(/\/sign\/hash\/?$/, "").replace(/\/+$/, "");
 }
 
-export function authServerUnavailable(baseUrl: string, reason: string): StarkfiError {
-	const fix =
-		baseUrl === STARKFI_API_URL_DEFAULT
-			? "The hosted StarkFi auth server is offline. Run your own from the server/ directory of " +
-				"https://github.com/ahmetenesdur/starkfi, set STARKFI_API_URL to its URL, and log in again " +
-				"with 'starkfi auth login'."
-			: "Check that this server is running and reachable. To use another server, set " +
-				"STARKFI_API_URL to its URL and log in again with 'starkfi auth login'.";
-
+export function authServerUnavailable(
+	baseUrl: string,
+	reason: string,
+	cause?: unknown
+): StarkfiError {
 	return new StarkfiError(
 		ErrorCode.AUTH_SERVER_UNAVAILABLE,
-		`StarkFi auth server unavailable at ${baseUrl} (${reason}). ` +
-			`Login, transaction signing and gas sponsorship depend on it. ${fix} ` +
-			`Self-hosting guide: ${SELF_HOSTING_GUIDE_URL}`,
-		{ serverUrl: baseUrl, reason }
+		`StarkFi auth server unavailable at ${baseUrl} (${reason}). Login, transaction signing ` +
+			"and gas sponsorship depend on it. Check that this server is running and reachable. To " +
+			"use another one, set STARKFI_API_URL to its address and log in again with 'starkfi auth " +
+			"login'. A wallet on this machine needs none: 'starkfi auth create'.",
+		{ serverUrl: baseUrl, reason },
+		{ cause }
 	);
 }
 
@@ -57,27 +69,38 @@ const serverErrorSchema = z.object({
 const jsonRpcSchema = z.object({ jsonrpc: z.literal("2.0") });
 const foreignErrorSchema = z.object({ message: z.string() });
 
+/** An error that starkfi-server reports itself, in its own words. */
+function serverError(status: number, { code, message }: { code?: string; message: string }) {
+	let kind = ErrorCode.AUTH_FAILED;
+	if (code === "UNAUTHORIZED" || code === "SESSION_REVOKED") kind = ErrorCode.SESSION_EXPIRED;
+	// Too many requests, or Privy or the paymaster behind the server does not answer.
+	else if (status === 429 || status >= 500) kind = ErrorCode.AUTH_SERVER_UNAVAILABLE;
+	return new StarkfiError(kind, message, { status, code });
+}
+
 /**
- * fetch() against a StarkFi auth server. Returns every response that came from
- * starkfi-server, successful or not; throws AUTH_SERVER_UNAVAILABLE otherwise.
- * Also used as the paymaster RPC's fetch, so JSON-RPC error bodies pass through.
+ * fetch() against a StarkFi auth server. Throws the errors that starkfi-server reports,
+ * and AUTH_SERVER_UNAVAILABLE for a response that did not come from it. Also used as the
+ * paymaster RPC's fetch, so JSON-RPC error bodies pass through.
  */
 export async function authServerFetch(
 	baseUrl: string,
-	url: string,
-	init: RequestInit & { timeoutMs?: number } = {}
+	url: string | URL | Request,
+	init: RequestInit & { timeoutMs?: number; send?: typeof fetch } = {}
 ): Promise<Response> {
-	const { timeoutMs = API_REQUEST_TIMEOUT_MS, ...fetchInit } = init;
+	const { timeoutMs = API_REQUEST_TIMEOUT_MS, send = fetch, ...fetchInit } = init;
 
 	let res: Response;
 	try {
-		res = await fetch(url, { ...fetchInit, signal: AbortSignal.timeout(timeoutMs) });
+		res = await send(url, { ...fetchInit, signal: AbortSignal.timeout(timeoutMs) });
 	} catch (error) {
+		// The transaction in this request may be on its way.
+		if (error instanceof StarkfiError) throw error;
 		const reason =
 			error instanceof DOMException && error.name === "TimeoutError"
 				? `no response within ${timeoutMs / 1000}s`
 				: "connection failed";
-		throw authServerUnavailable(baseUrl, reason);
+		throw authServerUnavailable(baseUrl, reason, error);
 	}
 
 	if (res.ok) return res;
@@ -86,9 +109,9 @@ export async function authServerFetch(
 		.clone()
 		.json()
 		.catch(() => undefined);
-	if (serverErrorSchema.safeParse(body).success || jsonRpcSchema.safeParse(body).success) {
-		return res;
-	}
+	if (jsonRpcSchema.safeParse(body).success) return res;
+	const reported = serverErrorSchema.safeParse(body);
+	if (reported.success) throw serverError(res.status, reported.data.error);
 
 	const detail = foreignErrorSchema.safeParse(body).data?.message ?? res.statusText;
 	throw authServerUnavailable(
@@ -120,22 +143,7 @@ async function request<T>(
 		timeoutMs: options.timeoutMs,
 	});
 
-	const data: unknown = await res.json().catch(() => undefined);
-
-	if (!res.ok) {
-		const serverError = serverErrorSchema.safeParse(data);
-		if (!serverError.success) throw authServerUnavailable(baseUrl, `HTTP ${res.status}`);
-		const { code, message } = serverError.data.error;
-		throw new StarkfiError(
-			code === "UNAUTHORIZED" || code === "SESSION_REVOKED"
-				? ErrorCode.SESSION_EXPIRED
-				: ErrorCode.AUTH_FAILED,
-			message,
-			{ status: res.status, code }
-		);
-	}
-
-	const parsed = responseSchema.safeParse(data);
+	const parsed = responseSchema.safeParse(await res.json().catch(() => undefined));
 	if (!parsed.success) {
 		throw authServerUnavailable(baseUrl, `unexpected response from ${path}`);
 	}
@@ -171,7 +179,7 @@ export async function apiSignHash(
 		"/sign/hash",
 		{ walletId, hash },
 		z.object({ signature: z.string() }),
-		{ baseUrl: sessionServerUrl(session), token: session.token, timeoutMs: 15_000 }
+		{ baseUrl: sessionServerUrl(session), token: session.token, timeoutMs: SIGN_TIMEOUT_MS }
 	);
 	return signature;
 }
@@ -195,11 +203,8 @@ export async function checkAuthServerHealth(baseUrl: string): Promise<AuthServer
 			timeoutMs: 5_000,
 		});
 		const body: unknown = await res.json().catch(() => undefined);
-		if (!res.ok || !z.object({ status: z.literal("ok") }).safeParse(body).success) {
-			throw authServerUnavailable(
-				baseUrl,
-				`unexpected /health response (HTTP ${res.status})`
-			);
+		if (!z.object({ status: z.literal("ok") }).safeParse(body).success) {
+			throw authServerUnavailable(baseUrl, "unexpected response from /health");
 		}
 		return { ok: true };
 	} catch (error) {

@@ -1,62 +1,45 @@
 import type { Command } from "commander";
-import { loadSession } from "../../services/auth/session.js";
-import { checkFibrousHealth } from "../../services/fibrous/health.js";
-import {
-	authServerUrl,
-	checkAuthServerHealth,
-	sessionServerUrl,
-} from "../../services/api/client.js";
-import { createSpinner, formatResult, success, warn, formatError } from "../../lib/format.js";
-import { resolveNetwork } from "../../lib/resolve-network.js";
+import { queryCommand } from "../../cli/run.js";
+import { EXIT } from "../../lib/errors.js";
+import { formatFields, heading } from "../../lib/format.js";
 
-export function registerStatusCommand(program: Command): void {
-	program
-		.command("status")
-		.description("Check authentication status, auth server and Fibrous API health")
-		.addHelpText("after", "\nExamples:\n  $ starkfi status")
-		.action(async () => {
-			const spinner = createSpinner("Checking status...").start();
+export function registerStatusCommands(program: Command): void {
+	queryCommand(
+		program.command("status").description("Check the wallet, the auth server and the swap API"),
+		async ({ app, status }) => {
+			status("Checking...");
+			const report = await app.getStatus();
+			const { authServer, fibrous, limits, ...account } = report;
+			const health = (service: { ok: boolean; message?: string }) =>
+				service.ok ? "online" : (service.message ?? "offline");
+			return {
+				data: report,
+				text: `${heading(report.canSign ? "Ready" : "Not ready")}${formatFields({
+					...account,
+					...(authServer
+						? { authServer: `${authServer.url}: ${health(authServer)}` }
+						: {}),
+					"swap API": health(fibrous),
+					...(limits ? { spendingLimits: "set (starkfi limits show)" } : {}),
+				})}`,
+			};
+		}
+	);
 
-			try {
-				const session = loadSession();
-				const serverUrl = session ? sessionServerUrl(session) : authServerUrl();
-				const [health, authServer] = await Promise.all([
-					checkFibrousHealth(),
-					checkAuthServerHealth(serverUrl),
-				]);
-
-				spinner.stop();
-
-				if (!session) {
-					console.log(warn("Not authenticated"));
-					console.log("  Run 'starkfi auth login' to connect a wallet.\n");
-				} else {
-					console.log(success("Authenticated"));
-					console.log(
-						formatResult({
-							type: session.type,
-							network: resolveNetwork(session),
-							address: session.address,
-						})
-					);
-					console.log();
-				}
-
-				if (authServer.ok) {
-					console.log(success(`Auth server (${serverUrl}): Online`));
-				} else {
-					console.log(warn(`Auth server: ${authServer.message}`));
-				}
-
-				if (health.ok) {
-					console.log(success("Fibrous Starknet API: Online"));
-				} else {
-					console.log(warn(`Fibrous Starknet API: ${health.message}`));
-				}
-			} catch (error) {
-				spinner.fail("Status check failed");
-				console.error(formatError(error));
-				process.exit(1);
-			}
-		});
+	queryCommand<[hash: string]>(
+		program
+			.command("tx-status")
+			.description("Check whether a transaction succeeded")
+			.argument("<hash>", "Transaction hash")
+			.addHelpText("after", "\nExample:\n  $ starkfi tx-status 0x056b..."),
+		async ({ app, args: [hash], status }) => {
+			status("Looking up the transaction...");
+			const result = await app.getTransactionStatus(await app.openWallet("public"), hash);
+			return {
+				data: result,
+				...(result.status === "reverted" ? { exitCode: EXIT.TRANSACTION } : {}),
+				...(result.status === "pending" ? { exitCode: EXIT.PENDING } : {}),
+			};
+		}
+	);
 }

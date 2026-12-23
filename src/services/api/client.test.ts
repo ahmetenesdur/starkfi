@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ErrorCode, StarkfiError } from "../../lib/errors.js";
-import { STARKFI_API_URL_DEFAULT } from "../../lib/config.js";
 import {
 	apiLogin,
 	apiSignHash,
@@ -9,6 +8,7 @@ import {
 	checkAuthServerHealth,
 } from "./client.js";
 
+const SERVER = "https://auth.example.com";
 const fetchMock = vi.fn<typeof fetch>();
 
 function json(body: unknown, status = 200): Response {
@@ -18,7 +18,7 @@ function json(body: unknown, status = 200): Response {
 	});
 }
 
-// What Railway answers for a deleted app, as the hosted server does now.
+// What Railway answers for a deleted app.
 const railwayNotFound = () =>
 	json({ status: "error", code: 404, message: "Application not found", request_id: "x" }, 404);
 
@@ -34,7 +34,7 @@ async function rejection(promise: Promise<unknown>): Promise<StarkfiError> {
 beforeEach(() => {
 	fetchMock.mockReset();
 	vi.stubGlobal("fetch", fetchMock);
-	vi.stubEnv("STARKFI_API_URL", undefined);
+	vi.stubEnv("STARKFI_API_URL", SERVER);
 });
 
 afterEach(() => {
@@ -43,18 +43,29 @@ afterEach(() => {
 });
 
 describe("auth server unavailable", () => {
-	it("explains the offline hosted server and self-hosting when it answers 'Application not found'", async () => {
+	it("names the server and what to do when the host answers that it is gone", async () => {
 		fetchMock.mockResolvedValue(railwayNotFound());
 
 		const error = await rejection(apiLogin("user@example.com"));
 
 		expect(error.code).toBe(ErrorCode.AUTH_SERVER_UNAVAILABLE);
 		expect(error.message).toContain(
-			`unavailable at ${STARKFI_API_URL_DEFAULT} (HTTP 404 "Application not found")`
+			`unavailable at ${SERVER} (HTTP 404 "Application not found")`
 		);
-		expect(error.message).toContain("hosted StarkFi auth server is offline");
-		expect(error.message).toContain("server/ directory");
 		expect(error.message).toContain("STARKFI_API_URL");
+		expect(error.message).toContain("starkfi auth create");
+	});
+
+	it("does not choose a server for the user, who would trust it with their funds", async () => {
+		vi.stubEnv("STARKFI_API_URL", undefined);
+		const error = await rejection(apiLogin("user@example.com"));
+		expect(error.code).toBe(ErrorCode.INVALID_CONFIG);
+		expect(error.message).toContain("starkfi auth create");
+
+		// The login code would travel in plain text.
+		vi.stubEnv("STARKFI_API_URL", "http://auth.example.com");
+		expect((await rejection(apiLogin("user@example.com"))).message).toContain("https://");
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("reports a connection failure without a raw fetch error", async () => {
@@ -85,7 +96,7 @@ describe("auth server unavailable", () => {
 		expect(error.message).toContain("unexpected response from /auth/verify");
 	});
 
-	it("points a self-hosted URL at that server rather than the hosted one", async () => {
+	it("accepts a server on this machine without TLS", async () => {
 		vi.stubEnv("STARKFI_API_URL", "http://localhost:3001/");
 		fetchMock.mockRejectedValue(new TypeError("fetch failed"));
 
@@ -96,12 +107,10 @@ describe("auth server unavailable", () => {
 			expect.anything()
 		);
 		expect(error.message).toContain("unavailable at http://localhost:3001 (connection failed)");
-		expect(error.message).toContain("Check that this server is running");
-		expect(error.message).not.toContain("hosted StarkFi auth server is offline");
 	});
 
 	it("signs against the server that issued the session, and reports it when unavailable", async () => {
-		vi.stubEnv("STARKFI_API_URL", "http://elsewhere.invalid");
+		vi.stubEnv("STARKFI_API_URL", "https://elsewhere.invalid");
 		fetchMock.mockResolvedValue(railwayNotFound());
 		const session = { serverUrl: "https://auth.example.com/sign/hash", token: "jwt" };
 
@@ -126,6 +135,17 @@ describe("starkfi-server responses", () => {
 		expect(error.code).toBe(ErrorCode.AUTH_FAILED);
 		expect(error.message).toBe("Invalid OTP code");
 		expect(fetchMock).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		[429, "RATE_LIMITED"],
+		[502, "OTP_INIT_FAILED"],
+	])("does not blame the wallet when the server is busy or stuck (%i)", async (status, code) => {
+		fetchMock.mockResolvedValue(json({ error: { code, message: "Try again later." } }, status));
+		await expect(apiLogin("user@example.com")).rejects.toMatchObject({
+			code: ErrorCode.AUTH_SERVER_UNAVAILABLE,
+			message: "Try again later.",
+		});
 	});
 
 	it("maps a revoked session to SESSION_EXPIRED", async () => {
@@ -175,10 +195,10 @@ describe("checkAuthServerHealth", () => {
 		});
 	});
 
-	it("reports the hosted server as offline without throwing", async () => {
+	it("reports a server that is gone without throwing", async () => {
 		fetchMock.mockResolvedValue(railwayNotFound());
 
-		const health = await checkAuthServerHealth(STARKFI_API_URL_DEFAULT);
+		const health = await checkAuthServerHealth(SERVER);
 
 		expect(health.ok).toBe(false);
 		expect(health.ok === false && health.message).toContain("Application not found");

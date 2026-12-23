@@ -1,8 +1,15 @@
-# Model Context Protocol (MCP) — Tool Reference
+# MCP server
 
-StarkFi exposes **51 MCP tools** via stdio transport. AI clients (Cursor, Claude Desktop, Antigravity) connect and discover all tools with JSON schemas automatically.
+`starkfi mcp-start` serves StarkFi's operations to AI agents over the [Model Context Protocol](https://modelcontextprotocol.io) (stdio transport, protocol versions 2025-11-25 and 2026-07-28).
+
+- [Setup](#setup)
+- [Limit what an agent can do](#limit-what-an-agent-can-do)
+- [Results and errors](#results-and-errors)
+- [Tools](#tools)
 
 ## Setup
+
+Claude Desktop, Cursor and most other clients read this configuration:
 
 ```json
 {
@@ -13,140 +20,176 @@ StarkFi exposes **51 MCP tools** via stdio transport. AI clients (Cursor, Claude
     }
   }
 }
-
 ```
 
-> **Prerequisite:** Authenticate via `npx starkfi@latest auth login` before the MCP server can execute transactions. The hosted auth server is currently offline: run your own from [`server/`](server/) and set `STARKFI_API_URL` before logging in ([guide](https://docs.starkfi.app/docs/authentication#self-hosting-the-auth-server)).
+Claude Code: `claude mcp add starkfi -- npx -y starkfi@latest mcp-start`
 
-→ **[Full Setup Guide](https://docs.starkfi.app/docs/mcp/setup)**
+The server uses the wallet that is active on this machine, the one `starkfi address` shows. Set it up in a terminal first, with `starkfi auth create`, `auth import` or `auth login`. No tool can create, import or show a key.
 
----
+The server cannot ask for a keystore password. To let it sign with a wallet on this machine, give it the password in the configuration:
 
-## Tool Registry (51 Tools)
+```json
+"env": { "STARKFI_KEYSTORE_PASSWORD": "<your keystore password>" }
+```
 
-### Auth & Config (2)
+Most clients store that file as plain text. Use a wallet that holds only what the agent needs. Without the password the server can still read and simulate, except for confidential transfers.
 
-| Tool | Type | Description |
-| --- | --- | --- |
-| `get_auth_status` | read | Session status and API health |
-| `config_action` | write | Manage RPC, network, gas settings (`list`, `reset`, `set-rpc`, `get-rpc`, `set-network`, `set-gasfree`, `set-gas-token`) |
+## Limit what an agent can do
 
-### Wallet (6)
+An agent acts on text it reads, and that text can be written by an attacker. Decide in advance what it may do:
 
-| Tool | Type | Description |
-| --- | --- | --- |
-| `get_balance` | read | Token balances (STRK, ETH, ERC-20) |
-| `get_portfolio` | read | Full DeFi dashboard with USD values |
-| `get_tx_status` | read | Transaction status and receipt |
-| `deploy_account` | write | Deploy smart account (idempotent) |
-| `send_tokens` | write | Transfer tokens to an address |
-| `rebalance_portfolio` | write | Rebalance to target allocation via batch swaps |
-
-### Trade (5)
-
-| Tool | Type | Description |
-| --- | --- | --- |
-| `get_swap_quote` | read | Swap quote (Fibrous/AVNU/Ekubo/auto) |
-| `swap_tokens` | write | Execute swap |
-| `get_multi_swap_quote` | read | Multi-pair quote (2-3 pairs) |
-| `multi_swap` | write | Execute multi-pair swap |
-| `batch_execute` | write | Atomic multicall (swap + stake + lend + send + DCA + troves, min 2 ops) |
-
-### Staking (8)
-
-| Tool | Type | Description |
-| --- | --- | --- |
-| `list_validators` | read | All Starknet validators |
-| `list_pools` | read | Pools for a validator |
-| `get_staking_info` | read | User staked balance and rewards |
-| `get_stake_status` | read | Staking dashboard across validators |
-| `stake_tokens` | write | Stake (STRK, WBTC, tBTC, SolvBTC, LBTC) |
-| `unstake_tokens` | write | Unstake (2-step: intent → exit) |
-| `claim_rewards` | write | Claim staking rewards |
-| `compound_rewards` | write | Claim + re-stake atomically |
-
-### Lending (10)
-
-| Tool | Type | Description |
-| --- | --- | --- |
-| `list_lending_pools` | read | Vesu V2 pools with APY/APR |
-| `get_lending_position` | read | Position health, yield, and debt |
-| `lending_quote_health` | read | Simulate action impact on health factor |
-| `supply_assets` | write | Supply to lending pool |
-| `withdraw_assets` | write | Withdraw from lending pool |
-| `borrow_assets` | write | Borrow with collateral |
-| `repay_debt` | write | Repay outstanding debt |
-| `close_position` | write | Atomic repay + withdraw |
-| `monitor_lending_position` | read | Health factor monitoring with alerts |
-| `auto_rebalance_lending` | write | Auto-rebalance risky positions |
-
-### DCA (4)
-
-| Tool | Type | Description |
-| --- | --- | --- |
-| `dca_preview` | read | Preview single DCA cycle |
-| `dca_create` | write | Create recurring buy order |
-| `dca_list` | read | List DCA orders |
-| `dca_cancel` | write | Cancel DCA order |
-
-### Confidential (7)
-
-| Tool | Type | Description |
-| --- | --- | --- |
-| `confidential_setup` | write | Configure Tongo Cash credentials (local-only) |
-| `confidential_balance` | read | Confidential account state |
-| `confidential_fund` | write | Fund from public → confidential |
-| `confidential_transfer` | write | Private transfer (ZK proof) |
-| `confidential_withdraw` | write | Withdraw to public address |
-| `confidential_ragequit` | write | Emergency full withdrawal |
-| `confidential_rollover` | write | Activate pending balance |
-
-### Troves DeFi Vaults (4)
-
-| Tool | Type | Description |
-| --- | --- | --- |
-| `list_troves_strategies` | read | List active Troves vault strategies with APY, TVL, and risk tier |
-| `get_troves_position` | read | User vault position — shares and underlying asset value |
-| `troves_deposit` | write | Deposit into a Troves vault strategy |
-| `troves_withdraw` | write | Withdraw from a Troves vault strategy |
-
-### LST Staking — Endur (5)
-
-| Tool | Type | Description |
-| --- | --- | --- |
-| `get_lst_position` | read | LST share balance and equivalent staked value (yield embedded in share price) |
-| `get_lst_stats` | read | Endur LST statistics — current APY and TVL |
-| `lst_stake` | write | Deposit into Endur liquid staking (e.g. STRK → xSTRK) |
-| `lst_redeem` | write | Redeem specific amount of LST shares back to underlying |
-| `lst_exit_all` | write | Redeem entire LST position |
-
----
-
-## Agent Best Practices
-
-1. **Always quote before executing** — `get_swap_quote` → `swap_tokens`, `dca_preview` → `dca_create`
-2. **Use simulation** — Set `simulate: true` on any write tool to preview fees
-3. **Confirm with user** — Never execute write tools without explicit user confirmation
-4. **Check auth first** — Call `get_auth_status` before any wallet operations
-5. **Check existing positions** — Query before creating to avoid duplicates
-6. **Confidential lifecycle** — Always `confidential_setup` → `confidential_balance` → action. Remind recipients to `confidential_rollover`
-7. **Troves safety** — Use `list_troves_strategies` to validate strategy exists before deposit
-8. **LST yield model** — Endur LST yield is embedded in the share price. Do **not** call `claim_rewards` for LST positions — use `lst_redeem` or `lst_exit_all` instead
-
----
-
-## Full Documentation
-
-| Resource | Link |
+| Measure | How |
 | --- | --- |
-| MCP Overview | [docs.starkfi.app/docs/mcp](https://docs.starkfi.app/docs/mcp) |
-| Tool Schemas (Auth) | [docs.starkfi.app/docs/mcp/tools-auth](https://docs.starkfi.app/docs/mcp/tools-auth) |
-| Tool Schemas (Wallet) | [docs.starkfi.app/docs/mcp/tools-wallet](https://docs.starkfi.app/docs/mcp/tools-wallet) |
-| Tool Schemas (Trade) | [docs.starkfi.app/docs/mcp/tools-trade](https://docs.starkfi.app/docs/mcp/tools-trade) |
-| Tool Schemas (Staking) | [docs.starkfi.app/docs/mcp/tools-staking](https://docs.starkfi.app/docs/mcp/tools-staking) |
-| Tool Schemas (Lending) | [docs.starkfi.app/docs/mcp/tools-lending](https://docs.starkfi.app/docs/mcp/tools-lending) |
-| Tool Schemas (DCA) | [docs.starkfi.app/docs/mcp/tools-dca](https://docs.starkfi.app/docs/mcp/tools-dca) |
-| Tool Schemas (Confidential) | [docs.starkfi.app/docs/mcp/tools-confidential](https://docs.starkfi.app/docs/mcp/tools-confidential) |
-| Tool Schemas (Troves) | [docs.starkfi.app/docs/mcp/tools-troves](https://docs.starkfi.app/docs/mcp/tools-troves) |
-| Tool Schemas (LST) | [docs.starkfi.app/docs/mcp/tools-lst](https://docs.starkfi.app/docs/mcp/tools-lst) |
-| Security Model | [docs.starkfi.app/docs/architecture/security](https://docs.starkfi.app/docs/architecture/security) |
+| Look, but not act | `mcp-start --read-only`, or `STARKFI_MCP_READ_ONLY=true` |
+| Only some groups of tools | `mcp-start --toolsets wallet,trade`, or `STARKFI_MCP_TOOLSETS` |
+| Most it may spend per transaction or per day | `starkfi limits set --per-tx 50 --daily 200`, or `STARKFI_MAX_TX_USD` and `STARKFI_MAX_DAILY_USD` |
+| Ask you above an amount | `starkfi limits set --approval-above 20`, or `STARKFI_APPROVAL_ABOVE_USD` |
+| Send only to known accounts | `starkfi limits set --allow-recipient 0x04a3...`, or `STARKFI_ALLOWED_RECIPIENTS` |
+
+Limits apply to every transaction StarkFi sends from this machine, and no tool can change them. An approval is a question the client shows to you (MCP elicitation), and the answer does not pass through the model. If the client has no such dialog, the transaction is refused. An agent that also has a shell is not confined to these tools: for it, only the balance of the wallet is a limit.
+
+Two things are left to a person in a terminal: swaps and recurring buys that lose 15 % of their value or more, or an unknown part of it, and slippage above 5 %.
+
+Groups: `wallet`, `trade`, `staking`, `lst`, `lending`, `dca`, `troves`, `confidential`. The account tools are always available. Fewer groups also leave the model more context.
+
+## Results and errors
+
+Every tool returns one JSON object as text.
+
+A tool that sends a transaction waits until it is confirmed:
+
+```json
+{
+  "success": true,
+  "status": "confirmed",
+  "action": "swap",
+  "amountIn": "100 USDC",
+  "txHash": "0x…",
+  "explorerUrl": "https://voyager.online/tx/0x…",
+  "balanceChanges": [{ "amount": "-100", "token": "USDC" }, { "amount": "+1779.2", "token": "STRK" }],
+  "fee": "0.052 STRK"
+}
+```
+
+With `simulate: true` nothing is sent. `status` is `simulated`, `success` says whether the transaction would go through, and `balanceChanges`, `estimatedFee` and `estimatedFeeUsd` show the outcome. `blockedBy` names a spending limit that would stop it.
+
+Errors have `isError` set and a code to act on:
+
+```json
+{ "success": false, "code": "LIMIT_EXCEEDED", "error": "Blocked by your spending limits. …" }
+```
+
+| Code | Meaning |
+| --- | --- |
+| `AUTH_REQUIRED`, `SESSION_EXPIRED`, `KEYSTORE_LOCKED` | No wallet that can sign; the user has to fix this in a terminal |
+| `INVALID_INPUT`, `INVALID_AMOUNT`, `INVALID_ADDRESS`, `TOKEN_NOT_FOUND` | Correct the arguments |
+| `INSUFFICIENT_BALANCE` | Not enough of the token, or of the token that pays the fee |
+| `SIMULATION_FAILED` | The transaction would fail, so it was not sent |
+| `UNSAFE_TRANSACTION` | It would do more than requested, or put funds into an unverified lending pool, so it was not sent |
+| `PRICE_IMPACT_TOO_HIGH` | The swap would lose too much of its value |
+| `LIMIT_EXCEEDED`, `APPROVAL_REQUIRED` | The user's limits; do not work around them |
+| `TX_REVERTED` | Included in a block, but without effect except for the fee |
+| `TX_PENDING` | Sent, and it may still go through: check `get_tx_status` or the balances before sending again |
+
+## Tools
+
+Tools marked **S** send transactions and take `simulate`. The others read, except `config_action` and `deploy_account`. Every description and input schema comes with the tool itself.
+
+### Account
+
+| Tool | Purpose |
+| --- | --- |
+| `get_auth_status` | Whether a wallet can sign, its address, the network, the fee mode and the user's limits |
+| `config_action` | Show or change the network and how fees are paid |
+
+### Wallet (`wallet`)
+
+| Tool | | Purpose |
+| --- | --- | --- |
+| `get_balance` | | Token balances of the wallet or of any account |
+| `get_portfolio` | | Everything an account holds and owes, with USD values |
+| `get_tx_status` | | Whether a transaction is confirmed, reverted or pending |
+| `deploy_account` | | Deploy the account contract |
+| `send_tokens` | S | Transfer tokens |
+
+### Trade (`trade`)
+
+| Tool | | Purpose |
+| --- | --- | --- |
+| `get_swap_quote` | | Expected and least output, and the price impact |
+| `swap_tokens` | S | Swap through Fibrous, AVNU or Ekubo |
+| `get_multi_swap_quote` | | Quotes for 2 or 3 swaps |
+| `multi_swap` | S | 2 or 3 swaps in one transaction |
+| `rebalance_portfolio` | S | Bring the wallet to a target allocation |
+| `batch_execute` | S | Up to 10 different operations in one transaction |
+
+### Staking (`staking`)
+
+| Tool | | Purpose |
+| --- | --- | --- |
+| `list_validators` | | Validators with commission and tokens |
+| `list_pools` | | Delegation pools of a validator |
+| `get_staking_info` | | One pool, and the account's stake in it |
+| `get_stake_status` | | All stakes of an account |
+| `stake_tokens` | S | Stake STRK or a BTC token |
+| `unstake_tokens` | S | Request stake back, then withdraw it after the waiting period |
+| `claim_rewards` | S | Claim staking rewards |
+| `compound_rewards` | S | Claim rewards and stake them |
+
+### Liquid staking with Endur (`lst`)
+
+| Tool | | Purpose |
+| --- | --- | --- |
+| `get_lst_stats` | | APY, size and exchange rate |
+| `get_lst_position` | | Liquid staking tokens and what they are worth |
+| `get_lst_withdrawals` | | Redemptions that are not paid out yet |
+| `lst_stake` | S | Stake an asset for its liquid staking token |
+| `lst_redeem` | S | Request the asset back |
+| `lst_exit_all` | S | Request all of it back |
+| `lst_claim` | S | Collect a redemption Endur has not paid out |
+
+### Lending on Vesu (`lending`)
+
+| Tool | | Purpose |
+| --- | --- | --- |
+| `list_lending_pools` | | Pools with rates and tokens |
+| `get_lending_position` | | Supplied tokens and loans, with health factor |
+| `lending_quote_health` | | Effect of a change on a loan's health |
+| `monitor_lending_position` | | Loans at risk of liquidation, and what would help |
+| `supply_assets` | S | Supply tokens |
+| `withdraw_assets` | S | Withdraw supplied tokens |
+| `borrow_assets` | S | Add collateral and borrow |
+| `repay_debt` | S | Repay a loan |
+| `close_position` | S | Repay a loan and take out its collateral |
+| `auto_rebalance_lending` | S | Raise a loan's health factor |
+
+### Recurring buys (`dca`)
+
+| Tool | | Purpose |
+| --- | --- | --- |
+| `dca_preview` | | Expected output of one cycle |
+| `dca_list` | | Orders of an account |
+| `dca_create` | S | Create an order at AVNU or Ekubo |
+| `dca_cancel` | S | Cancel an order, or collect a finished one |
+
+### Troves vaults (`troves`)
+
+| Tool | | Purpose |
+| --- | --- | --- |
+| `list_troves_strategies` | | Strategies with APY, size and risk |
+| `get_troves_position` | | Positions of an account |
+| `troves_deposit` | S | Deposit into a strategy |
+| `troves_withdraw` | S | Withdraw from a strategy |
+
+### Confidential transfers with Tongo (`confidential`)
+
+Set up the Tongo key once with `starkfi conf-setup` in a terminal. No tool takes or returns it.
+
+| Tool | | Purpose |
+| --- | --- | --- |
+| `confidential_balance` | | Confidential balance and the Tongo address |
+| `confidential_fund` | S | Move public tokens into the confidential balance |
+| `confidential_transfer` | S | Send without revealing the amount |
+| `confidential_rollover` | S | Make received transfers spendable |
+| `confidential_withdraw` | S | Turn confidential balance into public tokens |
+| `confidential_ragequit` | S | Withdraw all of it |

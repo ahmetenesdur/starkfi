@@ -1,7 +1,8 @@
 {
 	"name": "starkfi",
 	"version": "0.8.0",
-	"description": "AI-native Starknet DeFi CLI + MCP Server + Agent Skills — Swaps, multi-swap, batch (multicall), staking, liquid staking (LST), lending, DCA, Troves vaults, confidential transfers, simulation, portfolio, gas abstraction",
+	"mcpName": "io.github.ahmetenesdur/starkfi",
+	"description": "Starknet DeFi from the command line and for AI agents (MCP server): swaps, staking, lending, vaults, recurring buys and confidential transfers, with simulation and spending limits",
 	"type": "module",
 	"bin": {
 		"starkfi": "./dist/index.js"
@@ -20,13 +21,15 @@
 	],
 	"scripts": {
 		"build": "tsup",
-		"dev": "tsx --import ./scripts/stub-peers-loader.mjs src/index.ts",
+		"dev": "tsx src/index.ts",
 		"typecheck": "tsc --noEmit",
 		"test": "vitest run",
-		"lint": "eslint src/",
-		"lint:fix": "eslint src/ --fix",
-		"format": "prettier --write src/",
-		"format:check": "prettier --check src/",
+		"lint": "eslint src scripts *.config.ts --max-warnings 0",
+		"lint:fix": "eslint src scripts *.config.ts --fix",
+		"format": "prettier --write src scripts *.config.ts",
+		"format:check": "prettier --check src scripts *.config.ts",
+		"docs:generate": "tsx scripts/generate-docs.ts",
+		"landing:css": "pnpm dlx tailwindcss@3.4.19 -i landing/src/styles.css -o landing/styles.css --minify",
 		"start": "node dist/index.js",
 		"mcp-start": "node dist/index.js mcp-start",
 		"prepublishOnly": "pnpm run build"
@@ -69,34 +72,48 @@
 	},
 	"homepage": "https://starkfi.app",
 	"engines": {
-		"node": ">=22"
+		"node": ">=22.12"
 	},
 	"packageManager": "pnpm@10.33.2",
 	"pnpm": {
 		"onlyBuiltDependencies": [
 			"esbuild"
-		]
+		],
+		"overrides": {
+			"cross-spawn@>=7.0.0 <7.1.1": "^7.1.1",
+			"esbuild@>=0.27.3 <0.28.1": "^0.28.1",
+			"moment@<2.31.0": "^2.31.0",
+			"qs@<6.16.1": "^6.16.1",
+			"semver@>=7.0.0 <7.8.6": "^7.8.6",
+			"ws@>=8.0.0 <8.23.0": "^8.23.0"
+		}
 	},
 	"devDependencies": {
+		"@avnu/avnu-sdk": "^4.2.0",
 		"@eslint/js": "^10.0.1",
 		"@fatsolutions/tongo-sdk": "^1.5.0",
-		"@modelcontextprotocol/sdk": "^1.29.0",
-		"@types/node": "^25.9.1",
-		"chalk": "^5.6.2",
-		"commander": "^14.0.3",
-		"env-paths": "^3.0.0",
-		"eslint": "^10.4.0",
-		"eslint-config-prettier": "^10.1.8",
-		"globals": "^17.6.0",
+		"@modelcontextprotocol/client": "^2.6.0",
+		"@modelcontextprotocol/server": "^2.6.0",
+		"@noble/hashes": "^2.5.1",
+		"@types/node": "^22.20.8",
+		"@vitest/coverage-v8": "^5.1.2",
+		"chalk": "^6.0.1",
+		"commander": "^15.1.0",
+		"env-paths": "^4.0.0",
+		"eslint": "^10.17.0",
+		"eslint-config-prettier": "^10.2.0",
+		"ethers": "^6.16.0",
+		"globals": "^17.15.1",
 		"jiti": "^2.7.0",
-		"ora": "^9.4.0",
-		"prettier": "^3.8.3",
-		"starkzap": "^3.0.0",
-		"tsup": "^8.5.1",
-		"tsx": "^4.22.3",
-		"typescript": "^5.9.3",
-		"typescript-eslint": "^8.59.4",
-		"vitest": "^5.1.0",
-		"zod": "^4.4.3"
+		"ora": "^10.0.0",
+		"prettier": "^3.10.3",
+		"starknet": "^10.8.0",
+		"starkzap": "^4.0.1",
+		"tsup": "^9.0.0",
+		"tsx": "^4.23.16",
+		"typescript": "^6.0.3",
+		"typescript-eslint": "^8.77.0",
+		"vitest": "^5.1.2",
+		"zod": "^4.6.7"
 	}
 }

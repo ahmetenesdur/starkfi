@@ -1,37 +1,38 @@
 import eslint from "@eslint/js";
-import tseslint from "typescript-eslint";
 import prettierConfig from "eslint-config-prettier";
+import { defineConfig } from "eslint/config";
 import globals from "globals";
-export default tseslint.config(
+import tseslint from "typescript-eslint";
+
+export default defineConfig(
 	{ ignores: ["dist/", "node_modules/"] },
 	eslint.configs.recommended,
-	...tseslint.configs.recommended,
-	...tseslint.configs.stylistic,
+	tseslint.configs.recommended,
+	tseslint.configs.stylistic,
 	prettierConfig,
 	{
 		languageOptions: {
-			ecmaVersion: 2024,
 			sourceType: "module",
-			globals: {
-				...globals.node,
-			},
+			globals: globals.node,
 			parserOptions: {
-				projectService: {
-					allowDefaultProject: ["eslint.config.ts", "tsup.config.ts"],
-				},
+				projectService: true,
 				tsconfigRootDir: import.meta.dirname,
 			},
 		},
 		rules: {
 			"@typescript-eslint/no-unused-vars": [
-				"warn",
+				"error",
 				{ argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
 			],
-			"@typescript-eslint/no-explicit-any": "warn",
+			"@typescript-eslint/no-explicit-any": "error",
 			"@typescript-eslint/consistent-type-imports": [
 				"error",
 				{ prefer: "type-imports", fixStyle: "inline-type-imports" },
 			],
+			// A forgotten await can report success before a transaction or a file is done.
+			"@typescript-eslint/no-floating-promises": "error",
+			"@typescript-eslint/no-misused-promises": "error",
+			"@typescript-eslint/await-thenable": "error",
 		},
 	}
 );

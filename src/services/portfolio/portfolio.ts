@@ -1,350 +1,244 @@
-import type { StarkZap, ChainId } from "starkzap";
-import { getSupportedLSTAssets } from "starkzap";
-import type { Session } from "../auth/session.js";
+import type { Address, Token } from "starkzap";
+import { usdValue } from "../../lib/amounts.js";
+import { ErrorCode, StarkfiError } from "../../lib/errors.js";
+import { explainError } from "../../lib/explain-error.js";
+import {
+	getConfidentialBalance,
+	presentConfidentialBalance,
+} from "../confidential/confidential.js";
+import { hasTongoKey } from "../confidential/key.js";
+import { getOpenDcaOrders, presentDcaOrder } from "../dca/orders.js";
+import { getLstPositions, listLsts } from "../lst/lst.js";
+import { presentLstPosition, presentLstWithdrawal } from "../lst/present.js";
+import { getLstWithdrawals } from "../lst/withdrawals.js";
+import { getUsdPrices } from "../price/price.js";
+import { getStakePositions } from "../staking/positions.js";
+import { presentStakePosition } from "../staking/present.js";
 import { getBalances } from "../tokens/balances.js";
-import { getTokenUsdPrice } from "../price/price.js";
-import { resolveToken } from "../tokens/tokens.js";
-import { getStakingOverview } from "../staking/staking.js";
-import { getSuppliedBalance } from "../vesu/lending.js";
-import { getVesuPools, getPoolMarkets } from "../vesu/pools.js";
-import type { StarkZapWallet } from "../starkzap/client.js";
-import { runConcurrent } from "../../lib/concurrency.js";
-import { resolveNetwork, resolveChainId } from "../../lib/resolve-network.js";
-import { listDcaOrders } from "../dca/dca.js";
-import { getConfidentialState, createTongoInstance } from "../confidential/confidential.js";
-import { loadTongoConfig } from "../confidential/config.js";
-import { listStrategies, getPosition, type StrategyInfo } from "../troves/troves.js";
-import { getLSTPosition, getLSTStats } from "../lst/lst.js";
+import { listTokens } from "../tokens/tokens.js";
+import { getTrovesPositions } from "../troves/positions.js";
+import { presentTrovesPosition } from "../troves/present.js";
+import type { TokenAmount } from "../tx/operation.js";
+import { getLendingPositions, presentLendingPosition } from "../vesu/positions.js";
+import type { WalletContext } from "../wallet/context.js";
 
-export interface PortfolioBalance {
-	symbol: string;
-	name: string;
-	amount: string;
-	usdValue: number;
+/** One position: what it is worth, and how it is shown. */
+interface Holding {
+	fields: Record<string, unknown>;
+	assets: TokenAmount[];
+	debts?: TokenAmount[];
 }
 
-export interface PortfolioStaking {
-	validator: string;
-	pool: string;
-	token: string;
-	staked: string;
-	rewards: string;
-	unpooling: string;
-	cooldownEndsAt: string | null;
-	usdValue: number;
+interface Section {
+	holdings: Holding[];
+	/** Parts of the section that could not be read. */
+	unavailable?: string[];
 }
 
-export interface PortfolioLending {
-	pool: string;
-	asset: string;
-	supplied: string;
-}
+/**
+ * Where an account can hold value. No asset may be in two sections: liquid staking
+ * tokens, for example, are wallet balances too, but are listed only under `lst`.
+ */
+const SECTIONS = {
+	balances: async (ctx) => {
+		const lsts = new Set(listLsts(ctx.chainId).map(({ lst }) => BigInt(lst.address)));
+		const tokens = listTokens(ctx.chainId).filter(({ address }) => !lsts.has(BigInt(address)));
+		const { amounts, unavailable } = await getBalances(ctx, tokens);
+		return {
+			holdings: tokens.flatMap((token) => {
+				const amount = amounts.get(token.address);
+				return amount && !amount.isZero()
+					? [
+							{
+								fields: { token: token.symbol, amount: amount.toUnit() },
+								assets: [{ token, amount }],
+							},
+						]
+					: [];
+			}),
+			unavailable: unavailable.map(({ symbol }) => symbol),
+		};
+	},
+	staking: async (ctx) => {
+		const { positions, unavailable } = await getStakePositions(ctx);
+		return {
+			holdings: positions.map((position) => ({
+				fields: presentStakePosition(position),
+				assets: [
+					{ token: position.token, amount: position.staked },
+					{ token: position.token, amount: position.unpooling },
+					{ token: position.rewardToken, amount: position.rewards },
+				],
+			})),
+			unavailable,
+		};
+	},
+	lst: async (ctx) => ({
+		holdings: (await getLstPositions(ctx)).map((position) => ({
+			fields: presentLstPosition(position),
+			assets: [{ token: position.asset, amount: position.value }],
+		})),
+	}),
+	lstWithdrawals: async (ctx) => ({
+		holdings: (await getLstWithdrawals(ctx)).map((withdrawal) => ({
+			fields: presentLstWithdrawal(withdrawal),
+			assets: [{ token: withdrawal.asset, amount: withdrawal.amount }],
+		})),
+	}),
+	troves: async (ctx) => {
+		if (ctx.network !== "mainnet") return { holdings: [] };
+		const { positions, unavailable } = await getTrovesPositions(ctx);
+		return {
+			holdings: positions.map((position) => ({
+				fields: presentTrovesPosition(position),
+				assets: position.amounts,
+			})),
+			unavailable,
+		};
+	},
+	lending: async (ctx) => ({
+		holdings: (await getLendingPositions(ctx)).map((position) => ({
+			fields: presentLendingPosition(position),
+			assets: position.collateral ? [position.collateral] : [],
+			debts: position.debt ? [position.debt] : [],
+		})),
+	}),
+	dca: async (ctx) => {
+		const { orders, unavailable } = await getOpenDcaOrders(ctx);
+		return {
+			holdings: orders.map((order) => ({
+				fields: presentDcaOrder(order),
+				assets: order.returnable,
+			})),
+			unavailable,
+		};
+	},
+	confidential: async (ctx) => {
+		// Another account's confidential balance is private, and this machine's key is not theirs.
+		if (!ctx.session || !hasTongoKey()) return { holdings: [] };
+		if (!process.env.STARKFI_KEYSTORE_PASSWORD && !process.env.STARKFI_TONGO_KEY) {
+			throw new StarkfiError(
+				ErrorCode.KEYSTORE_LOCKED,
+				"locked with your password; see 'starkfi conf-balance'"
+			);
+		}
+		const balance = await getConfidentialBalance(ctx);
+		if (!balance) return { holdings: [] };
+		return {
+			holdings: [
+				{
+					fields: presentConfidentialBalance(balance),
+					assets: [
+						{ token: balance.token, amount: balance.balance },
+						{ token: balance.token, amount: balance.pending },
+					],
+				},
+			],
+		};
+	},
+} satisfies Record<string, (ctx: WalletContext) => Promise<Section>>;
 
-export interface PortfolioDca {
-	id: string;
-	orderAddress: string;
-	provider: string;
-	status: string;
-	frequency: string;
-	trades: string;
-}
+export type SectionName = keyof typeof SECTIONS;
 
-export interface PortfolioConfidential {
-	address: string;
-	activeBalance: string;
-	pendingBalance: string;
-}
+/** A position with its net USD value; null when a price is missing. */
+export type PortfolioRow = Record<string, unknown> & { valueUsd: number | null };
 
-export interface PortfolioTroves {
-	strategyId: string;
-	strategyName: string;
-	shares: string;
-	amounts: string[];
-	apy: string;
-	riskFactor: number;
-}
-
-export interface PortfolioLST {
-	asset: string;
-	lstSymbol: string;
-	shares: string;
-	staked: string;
-	rewards: string;
-	apy: string;
-}
-
-export interface PortfolioData {
+export type Portfolio = Record<SectionName, PortfolioRow[]> & {
 	address: string;
 	network: string;
-	balances: PortfolioBalance[];
-	staking: PortfolioStaking[];
-	troves: PortfolioTroves[];
-	lst: PortfolioLST[];
-	lending: PortfolioLending[];
-	dca: PortfolioDca[];
-	confidential: PortfolioConfidential | null;
-	totalUsdValue: number;
-}
+	/**
+	 * Assets minus debt, of what could be read and priced. null when nothing could, or when
+	 * the price of a debt is missing: without the debt the total would be too high.
+	 */
+	totalUsdValue: number | null;
+	assetsUsd: number | null;
+	debtUsd: number | null;
+	/** Tokens without a price. They are not part of the totals. */
+	unpriced: string[];
+	/** What could not be read. It is missing above, not empty. */
+	unavailable: { section: string; reason: string }[];
+};
 
-export async function getPortfolio(
-	sdk: StarkZap,
-	wallet: StarkZapWallet,
-	session: Session
-): Promise<PortfolioData> {
-	const chainId = resolveChainId(session);
-	const [
-		balancesResult,
-		stakingResult,
-		trovesResult,
-		lstResult,
-		lendingResult,
-		dcaResult,
-		confResult,
-	] = await Promise.allSettled([
-		fetchBalancesWithUsd(wallet, chainId),
-		fetchStaking(sdk, wallet, session),
-		fetchTroves(wallet),
-		fetchLST(wallet, chainId),
-		fetchLending(wallet, chainId),
-		fetchDca(wallet),
-		fetchConfidential(wallet, chainId),
-	]);
+export async function getPortfolio(ctx: WalletContext): Promise<Portfolio> {
+	const names = Object.keys(SECTIONS) as SectionName[];
+	const results = await Promise.allSettled(names.map((name) => SECTIONS[name](ctx)));
 
-	const balances = balancesResult.status === "fulfilled" ? balancesResult.value : [];
-	const staking = stakingResult.status === "fulfilled" ? stakingResult.value : [];
-	const troves = trovesResult.status === "fulfilled" ? trovesResult.value : [];
-	const lst = lstResult.status === "fulfilled" ? lstResult.value : [];
-	const lending = lendingResult.status === "fulfilled" ? lendingResult.value : [];
-	const dca = dcaResult.status === "fulfilled" ? dcaResult.value : [];
-	const confidential = confResult.status === "fulfilled" ? confResult.value : null;
+	const unavailable: Portfolio["unavailable"] = [];
+	const sections = new Map<SectionName, Holding[]>();
+	for (const [index, result] of results.entries()) {
+		const section = names[index]!;
+		if (result.status === "rejected") {
+			unavailable.push({ section, reason: explainError(result.reason) });
+			continue;
+		}
+		const { holdings, unavailable: missing = [] }: Section = result.value;
+		sections.set(section, holdings);
+		if (missing.length > 0) {
+			unavailable.push({ section, reason: `could not read ${missing.join(", ")}` });
+		}
+	}
 
-	const balanceUsd = balances.reduce((sum, b) => sum + b.usdValue, 0);
-	const stakingUsd = staking.reduce((sum, s) => sum + s.usdValue, 0);
+	const tokens = new Map<Address, Token>(
+		[...sections.values()]
+			.flat()
+			.flatMap(({ assets, debts = [] }) => [...assets, ...debts])
+			.filter(({ amount }) => !amount.isZero())
+			.map(({ token }) => [token.address, token])
+	);
+	let prices = new Map<Address, number>();
+	try {
+		prices = await getUsdPrices([...tokens.values()], ctx.chainId);
+	} catch (error) {
+		unavailable.push({ section: "prices", reason: explainError(error) });
+	}
 
+	const total = { assets: 0, debts: 0 };
+	const valueOf = (amounts: TokenAmount[], kind: keyof typeof total): number | null => {
+		let sum = 0;
+		let complete = true;
+		for (const { token, amount } of amounts) {
+			if (amount.isZero()) continue;
+			const price = prices.get(token.address);
+			if (price === undefined) complete = false;
+			else sum += usdValue(amount.toBase(), token, price);
+		}
+		total[kind] += sum;
+		return complete ? sum : null;
+	};
+	const rowsOf = (section: SectionName): PortfolioRow[] =>
+		(sections.get(section) ?? [])
+			.map(({ fields, assets, debts = [] }) => {
+				const [held, owed] = [valueOf(assets, "assets"), valueOf(debts, "debts")];
+				return {
+					...fields,
+					valueUsd: held === null || owed === null ? null : cents(held - owed),
+				};
+			})
+			.sort((a, b) => (b.valueUsd ?? 0) - (a.valueUsd ?? 0));
+
+	const rows = Object.fromEntries(names.map((name) => [name, rowsOf(name)])) as Record<
+		SectionName,
+		PortfolioRow[]
+	>;
+	const isKnown = prices.size > 0 || (tokens.size === 0 && unavailable.length === 0);
+	const isDebtKnown = [...sections.values()]
+		.flat()
+		.flatMap(({ debts = [] }) => debts)
+		.every(({ token, amount }) => amount.isZero() || prices.has(token.address));
 	return {
-		address: session.address,
-		network: resolveNetwork(session),
-		balances,
-		staking,
-		troves,
-		lst,
-		lending,
-		dca,
-		confidential,
-		totalUsdValue: balanceUsd + stakingUsd,
+		address: ctx.wallet.address,
+		network: ctx.network,
+		totalUsdValue: isKnown && isDebtKnown ? cents(total.assets - total.debts) : null,
+		assetsUsd: isKnown ? cents(total.assets) : null,
+		debtUsd: isDebtKnown ? cents(total.debts) : null,
+		...rows,
+		unpriced: [...tokens.values()]
+			.filter(({ address }) => !prices.has(address))
+			.map(({ symbol }) => symbol),
+		unavailable,
 	};
 }
 
-const USD_PRICE_CONCURRENCY = 5;
-
-async function fetchBalancesWithUsd(
-	wallet: StarkZapWallet,
-	chainId?: ChainId
-): Promise<PortfolioBalance[]> {
-	const rawBalances = await getBalances(wallet, chainId);
-
-	const results = await runConcurrent(rawBalances, USD_PRICE_CONCURRENCY, async (bal) => {
-		let usdValue = 0;
-		try {
-			const token = resolveToken(bal.symbol, chainId);
-			const price = await getTokenUsdPrice(token, chainId);
-			usdValue = parseFloat(bal.balance) * price;
-		} catch {
-			// Price unavailable
-		}
-
-		return {
-			symbol: bal.symbol,
-			name: bal.name,
-			amount: bal.balance,
-			usdValue,
-		} as PortfolioBalance;
-	});
-
-	return results.sort((a, b) => b.usdValue - a.usdValue);
-}
-
-async function fetchStaking(
-	sdk: StarkZap,
-	wallet: StarkZapWallet,
-	session: Session
-): Promise<PortfolioStaking[]> {
-	const overview = await getStakingOverview(
-		sdk,
-		wallet,
-		resolveNetwork(session),
-		session.address
-	);
-	if (overview.positions.length === 0) return [];
-
-	const uniqueSymbols = [...new Set(overview.positions.map((p) => p.token))];
-	const priceEntries = await Promise.allSettled(
-		uniqueSymbols.map(async (symbol) => {
-			try {
-				const token = resolveToken(symbol, resolveChainId(session));
-				return { symbol, price: await getTokenUsdPrice(token, resolveChainId(session)) };
-			} catch {
-				return { symbol, price: 0 };
-			}
-		})
-	);
-
-	const priceCache = new Map<string, number>();
-	for (const entry of priceEntries) {
-		if (entry.status === "fulfilled") {
-			priceCache.set(entry.value.symbol, entry.value.price);
-		}
-	}
-
-	return overview.positions.map((p) => ({
-		validator: p.validator,
-		pool: p.pool,
-		token: p.token,
-		staked: p.staked,
-		rewards: p.rewards,
-		unpooling: p.unpooling,
-		cooldownEndsAt: p.cooldownEndsAt,
-		usdValue: parseNumericPart(p.total) * (priceCache.get(p.token) ?? 0),
-	}));
-}
-
-function parseNumericPart(formatted: string): number {
-	const match = formatted.match(/([\d.]+)/);
-	return match ? parseFloat(match[1]) : 0;
-}
-
-async function fetchLending(
-	wallet: StarkZapWallet,
-	chainId?: ChainId
-): Promise<PortfolioLending[]> {
-	const pools = await getVesuPools(wallet);
-	const results: PortfolioLending[] = [];
-
-	for (const pool of pools) {
-		const markets = await getPoolMarkets(wallet, pool.address);
-		const marketSymbols = [...new Set(markets.map((m) => m.asset.symbol))];
-
-		const tasks = marketSymbols.map(async (symbol) => {
-			const supplied = await getSuppliedBalance(wallet, pool.address, symbol, chainId);
-			if (supplied && supplied !== "0") {
-				results.push({ pool: pool.name ?? pool.address, asset: symbol, supplied });
-			}
-		});
-
-		await Promise.allSettled(tasks);
-	}
-
-	return results;
-}
-
-async function fetchDca(wallet: StarkZapWallet): Promise<PortfolioDca[]> {
-	try {
-		const result = await listDcaOrders(wallet, { status: "ACTIVE" });
-		return result.content.map((o) => ({
-			id: o.id.slice(0, 8),
-			orderAddress: o.orderAddress.toString(),
-			provider: o.providerId,
-			status: o.status,
-			frequency: o.frequency,
-			trades: `${o.executedTradesCount}/${o.iterations}`,
-		}));
-	} catch {
-		return [];
-	}
-}
-
-async function fetchConfidential(
-	wallet: StarkZapWallet,
-	_chainId?: ChainId
-): Promise<PortfolioConfidential | null> {
-	try {
-		const config = loadTongoConfig();
-		if (!config) return null;
-
-		const tongo = createTongoInstance(wallet, config);
-		const state = await getConfidentialState(tongo);
-
-		const activeUnits = "balance" in state ? BigInt(state.balance) : 0n;
-		const pendingUnits = "pending" in state ? BigInt(state.pending) : 0n;
-
-		const formatUsdc = (num: bigint) => {
-			const s = num.toString().padStart(7, "0");
-			const intPart = s.slice(0, -6) || "0";
-			const fracPart = s.slice(-6).replace(/0+$/, "");
-			return fracPart ? `${intPart}.${fracPart}` : intPart;
-		};
-
-		return {
-			address: state.address,
-			activeBalance: `${formatUsdc(activeUnits)} USDC`,
-			pendingBalance: `${formatUsdc(pendingUnits)} USDC`,
-		};
-	} catch {
-		return null;
-	}
-}
-
-const TROVES_POSITION_CONCURRENCY = 5;
-
-async function fetchTroves(wallet: StarkZapWallet): Promise<PortfolioTroves[]> {
-	try {
-		const { strategies } = await listStrategies(wallet);
-
-		return await runConcurrent(
-			strategies,
-			TROVES_POSITION_CONCURRENCY,
-			async (strategy: StrategyInfo) => {
-				try {
-					const position = await getPosition(wallet, strategy.id);
-					if (!position || position.shares === "0") return undefined;
-
-					return {
-						strategyId: strategy.id,
-						strategyName: strategy.name,
-						shares: position.shares,
-						amounts: position.amounts,
-						apy: strategy.apy,
-						riskFactor: strategy.riskFactor,
-					};
-				} catch {
-					// Individual position query failed — skip this strategy
-					return undefined;
-				}
-			}
-		);
-	} catch {
-		return [];
-	}
-}
-
-async function fetchLST(wallet: StarkZapWallet, chainId?: ChainId): Promise<PortfolioLST[]> {
-	try {
-		if (!chainId) return [];
-
-		const assets = getSupportedLSTAssets(chainId);
-		if (assets.length === 0) return [];
-
-		return await runConcurrent(assets, 5, async (asset: string) => {
-			const [position, stats] = await Promise.allSettled([
-				getLSTPosition(wallet, asset),
-				getLSTStats(wallet, asset),
-			]);
-
-			const pos = position.status === "fulfilled" ? position.value : null;
-			if (!pos) return undefined;
-
-			const stat = stats.status === "fulfilled" ? stats.value : null;
-
-			return {
-				asset: pos.asset,
-				lstSymbol: pos.lstSymbol,
-				shares: pos.shares,
-				staked: pos.staked,
-				rewards: pos.rewards,
-				apy: stat?.apy ?? "N/A",
-			};
-		});
-	} catch {
-		return [];
-	}
+function cents(value: number): number {
+	return Math.round(value * 100) / 100;
 }

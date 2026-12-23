@@ -1,32 +1,15 @@
-import { FIBROUS_BASE_URL } from "./config.js";
+import { explainError } from "../../lib/explain-error.js";
+import { FIBROUS_URL } from "./api.js";
 
-export async function checkFibrousHealth(): Promise<{
-	ok: boolean;
-	message: string;
-}> {
+const TIMEOUT_MS = 5_000;
+
+export async function checkFibrousHealth(): Promise<{ ok: boolean; message: string }> {
 	try {
-		const response = await fetch(`${FIBROUS_BASE_URL}/healthCheck`);
-
-		if (!response.ok) {
-			return {
-				ok: false,
-				message: `Fibrous API returned ${response.status}`,
-			};
-		}
-
-		const data = (await response.json()) as {
-			staus: number; // NOTE: Typo in Fibrous API response — "staus" instead of "status"
-			message: string;
-		};
-
-		return {
-			ok: data.staus === 200,
-			message: data.message,
-		};
+		const { ok, status } = await fetch(`${FIBROUS_URL}/healthCheck`, {
+			signal: AbortSignal.timeout(TIMEOUT_MS),
+		});
+		return { ok, message: ok ? "reachable" : `Fibrous API answered HTTP ${status}` };
 	} catch (error) {
-		return {
-			ok: false,
-			message: `Failed to reach Fibrous API: ${error instanceof Error ? error.message : String(error)}`,
-		};
+		return { ok: false, message: `Fibrous API did not answer: ${explainError(error)}` };
 	}
 }
