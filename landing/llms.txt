@@ -1,0 +1,32 @@
+# StarkFi
+
+> StarkFi is a command line tool and an MCP server for DeFi on Starknet: swaps, staking, liquid staking, lending, vaults, recurring buys and confidential transfers.
+
+- Checks: every swap, stake, loan and transfer is simulated before it is signed. StarkFi refuses to sign when more would leave the wallet than the command says, when a contract would be approved for more, or when less would arrive than promised.
+- Limits: the user can cap one transaction or 24 hours in US dollars, list the allowed recipients, and require approval above an amount. The limits apply to the command line and to agents. No MCP tool can change them.
+- Wallet: a key on the user's own machine, encrypted with a password (`starkfi auth create` or `starkfi auth import`). An auth server with email login is optional, and StarkFi operates none.
+- Reading and quoting need no wallet. Commands that move tokens take `--simulate`, which shows the outcome and sends nothing.
+- StarkFi is young software, and no third party has audited it.
+
+## Docs
+
+- [Documentation index](https://docs.starkfi.app/llms.txt): every page with its description and a link to its Markdown
+- [Full documentation](https://docs.starkfi.app/llms-full.txt): all pages in one file
+- [Installation](https://docs.starkfi.app/docs/installation.md): run StarkFi with npx or install it
+- [Wallets and authentication](https://docs.starkfi.app/docs/authentication.md): create or import a wallet, or use an auth server
+- [Spending limits](https://docs.starkfi.app/docs/cli/limits.md): what they cover, and what they do not protect against
+- [How commands behave](https://docs.starkfi.app/docs/cli.md): simulation, JSON output and exit codes
+- [Command reference](https://docs.starkfi.app/docs/cli/reference.md): every command with its options
+- [MCP server](https://docs.starkfi.app/docs/mcp.md): the tools, their results, read-only mode and toolsets
+- [MCP setup](https://docs.starkfi.app/docs/mcp/setup.md): configure Claude, Cursor, VS Code and other clients
+- [Skills](https://docs.starkfi.app/docs/skills.md): instructions for agents that run shell commands
+- [Security](https://docs.starkfi.app/docs/architecture/security.md): what StarkFi checks, what it does not, and whom you trust
+
+## Source
+
+- [GitHub](https://github.com/ahmetenesdur/starkfi): source code, MIT license
+- [npm](https://www.npmjs.com/package/starkfi): the starkfi package
+
+## Optional
+
+- [Telegram bot](https://docs.starkfi.app/docs/integrations/telegram-bot.md): a separate project to run yourself, together with an auth server. Its operator can move the funds of its users
