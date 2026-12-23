@@ -26,9 +26,10 @@
 		"test": "vitest run",
 		"lint": "eslint src scripts *.config.ts --max-warnings 0",
 		"lint:fix": "eslint src scripts *.config.ts --fix",
-		"format": "prettier --write src scripts landing *.config.ts",
-		"format:check": "prettier --check src scripts landing *.config.ts",
+		"format": "prettier --write src scripts *.config.ts",
+		"format:check": "prettier --check src scripts *.config.ts",
 		"docs:generate": "tsx scripts/generate-docs.ts",
+		"landing:css": "pnpm dlx tailwindcss@3.4.19 -i landing/src/styles.css -o landing/styles.css --minify",
 		"start": "node dist/index.js",
 		"mcp-start": "node dist/index.js mcp-start",
 		"prepublishOnly": "pnpm run build"
