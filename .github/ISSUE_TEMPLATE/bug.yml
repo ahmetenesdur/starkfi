@@ -1,0 +1,94 @@
+name: Bug report
+description: Something in the CLI, MCP server, auth server or docs does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public. Never paste any of the following, even partly redacted:**
+
+        - `session.json` or a session token (it can sign transactions for your wallet)
+        - private keys, keystore files or keystore passwords, `confidential.json`
+        - email login codes, Privy or AVNU credentials, `JWT_SECRET`, `.env` files
+
+        If you already shared a session token, run `starkfi auth logout` to revoke it. If you shared a
+        private key, move the funds to a new account.
+
+        Found a vulnerability? [Report it privately](https://github.com/ahmetenesdur/starkfi/security/advisories/new) instead.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - CLI
+        - MCP server
+        - Auth server (server/)
+        - Agent skills
+        - Documentation or website
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the full error message.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The exact commands, or the MCP tool name and its arguments. Say if it also happens with `--simulate` or on Sepolia.
+      placeholder: |
+        1. starkfi config set-network sepolia
+        2. starkfi trade 1 STRK ETH --simulate
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: StarkFi version
+      description: Output of `starkfi --version`.
+      placeholder: 0.8.0
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      description: Output of `node --version`. StarkFi needs Node.js 22 or later.
+      placeholder: v22.12.0
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15, Ubuntu 24.04, Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `starkfi status`
+      description: It contains your account address and auth server URL. Replace them if you do not want them public.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: MCP client
+      description: Name and version, if the bug involves the MCP server.
+  - type: input
+    id: tx
+    attributes:
+      label: Transaction hash
+      description: If a transaction was sent. It links this issue to your account address.
+  - type: checkboxes
+    id: secrets
+    attributes:
+      label: Secrets
+      options:
+        - label: I checked that this report contains no session files, tokens, private keys, keystores or passwords.
+          required: true
