@@ -1,0 +1,8 @@
+pnpm-lock.yaml
+
+# Generated, or laid out by hand
+*.md
+*.mdx
+.github/
+landing/index.html
+landing/styles.css

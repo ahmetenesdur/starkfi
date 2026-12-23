@@ -3,11 +3,12 @@ import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { ApiError } from "../lib/errors.js";
 import { config } from "../lib/config.js";
-import { getSessionEpoch } from "../services/privy.js";
+import { isSessionCurrent } from "../services/privy.js";
 
 export interface JwtPayload {
 	userId: string;
 	walletId: string;
+	/** The account of the session. The paymaster proxy accepts transactions of no other one. */
 	walletAddress: string;
 	/**
 	 * The user's session epoch when the token was issued. Logout increments the
@@ -73,7 +74,7 @@ export const authMiddleware = createMiddleware(async (c, next) => {
 		throw new ApiError(401, "Invalid token", "UNAUTHORIZED");
 	}
 
-	if ((payload.sessionEpoch ?? 0) !== (await getSessionEpoch(payload.userId))) {
+	if (!(await isSessionCurrent(payload.userId, payload.sessionEpoch ?? 0))) {
 		throw new ApiError(401, "Session revoked. Log in again.", "SESSION_REVOKED");
 	}
 

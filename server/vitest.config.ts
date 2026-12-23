@@ -3,6 +3,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
 	test: {
 		include: ["src/**/*.test.ts"],
+		// The server logs every request; show that only for tests that fail.
+		silent: "passed-only",
 		// src/lib/config.ts validates process.env at import time and exits on failure.
 		// NODE_ENV=test also keeps src/index.ts from binding a port.
 		env: {

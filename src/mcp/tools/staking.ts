@@ -1,148 +1,179 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
-	handleListValidators,
-	handleListPools,
-	handleGetStakingInfo,
-	handleGetStakeStatus,
-	handleStakeTokens,
-	handleUnstakeTokens,
-	handleClaimRewards,
-	handleCompoundRewards,
-} from "../handlers/index.js";
-import { withErrorHandling } from "./error-handling.js";
+	prepareClaimRewards,
+	prepareCompoundRewards,
+	prepareStake,
+	prepareUnstake,
+} from "../../services/staking/operations.js";
+import { listPools } from "../../services/staking/pools.js";
+import { getPoolInfo, getStakePositions } from "../../services/staking/positions.js";
+import { presentStakePosition, presentStakingPool } from "../../services/staking/present.js";
+import { listValidators } from "../../services/staking/validators.js";
+import { openWallet } from "../../services/wallet/context.js";
+import type { ToolRegistry } from "../registry.js";
+import { addressInput } from "./wallet.js";
 
-export function registerStakingTools(server: McpServer): number {
-	server.registerTool(
+/** A pool by its address, or by validator and token, which saves the model a lookup. */
+const target = {
+	validator: z
+		.string()
+		.optional()
+		.describe("Validator name, such as 'Karnot', or staker address. Give this or 'pool'"),
+	pool: z.string().optional().describe("Pool address (0x...), instead of 'validator'"),
+};
+const poolToken = z
+	.string()
+	.optional()
+	.describe("Token of the validator's pool, such as 'WBTC'. Default: STRK, or the pool's own");
+
+export function registerStakingTools(tools: ToolRegistry): void {
+	tools.query(
+		"staking",
 		"list_validators",
 		{
+			title: "Validators",
 			description:
-				"List all known Starknet staking validators. Use this FIRST to see available validators and their names before trying to find pools.",
-			inputSchema: z.object({}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+				"List the Starknet validators StarkFi knows by name, with their commission (the share of rewards they keep) and the tokens they take. Those under 'exited' no longer stake. Use it to choose a validator; to stake with one the user has named, call stake_tokens directly.",
+			input: {},
 		},
-		withErrorHandling(handleListValidators)
+		async () => {
+			const ctx = await openWallet("public");
+			return { network: ctx.network, ...(await listValidators(ctx)) };
+		}
 	);
 
-	server.registerTool(
+	tools.query(
+		"staking",
 		"list_pools",
 		{
+			title: "Staking pools of a validator",
 			description:
-				"List delegation pools for a specific validator. Look up a validator name via list_validators first.",
-			inputSchema: z.object({
+				"List a validator's delegation pools: address, token, total delegated stake and commission. Pools with open=false belong to a validator that has left staking; stake can only be taken out of them.",
+			input: {
 				validator: z
 					.string()
 					.describe(
-						"Validator name (e.g. 'Karnot', 'Kakarot') or staker address. Supports partial matches."
+						"Validator name, or a part of it that fits only one, or staker address"
 					),
-			}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+			},
 		},
-		withErrorHandling(handleListPools)
+		async ({ validator: query }) => {
+			const { validator, pools } = await listPools(await openWallet("public"), query);
+			return { ...validator, pools: pools.map(presentStakingPool) };
+		}
 	);
 
-	server.registerTool(
+	tools.query(
+		"staking",
 		"get_staking_info",
 		{
+			title: "Stake in one pool",
 			description:
-				"Get staking position info (staked balance, unclaimed rewards, total balance, commission, unpooling cooldown) for a specific pool contract.",
-			inputSchema: z.object({
-				pool: z.string().describe("Staking pool contract address (0x...)"),
-			}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+				"Get one delegation pool and the account's position in it: stake, unclaimed rewards, and the amount being unstaked with the time it can be withdrawn. Rewards are always STRK. For all pools at once use get_stake_status.",
+			input: { ...target, token: poolToken, address: addressInput },
 		},
-		withErrorHandling(handleGetStakingInfo)
+		async ({ address, ...pool }) => {
+			const info = await getPoolInfo(await openWallet("account", { address }), pool);
+			return {
+				isMember: info.position !== null,
+				...presentStakingPool(info.pool),
+				validator: info.pool.validator.name,
+				...(info.position ? presentStakePosition(info.position) : {}),
+			};
+		}
 	);
 
-	server.registerTool(
+	tools.query(
+		"staking",
 		"get_stake_status",
 		{
+			title: "All staking positions",
 			description:
-				"Scan ALL known validators and pools to return a consolidated staking dashboard with total staked, total rewards, total value, and per-pool breakdown. Use this to give the user a full picture of their staking portfolio.",
-			inputSchema: z.object({
+				"Find the account's stake with every validator StarkFi knows, including those that have left staking. Validators and pools under 'unavailable' could not be read; do not treat them as no stake. A validator that list_validators does not show is only checked when its staker address is given. Endur LST positions (xSTRK) are not included.",
+			input: {
 				validator: z
 					.string()
 					.optional()
-					.describe(
-						"Optional validator name or staker address to strictly filter results."
-					),
-			}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+					.describe("Only this validator: name or staker address"),
+				address: addressInput,
+			},
 		},
-		withErrorHandling(handleGetStakeStatus)
+		async ({ validator, address }) => {
+			const ctx = await openWallet("account", { address });
+			const { positions, unavailable } = await getStakePositions(ctx, { validator });
+			return {
+				network: ctx.network,
+				address: ctx.wallet.address,
+				positions: positions.map(presentStakePosition),
+				...(unavailable.length ? { unavailable } : {}),
+			};
+		}
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"staking",
 		"stake_tokens",
 		{
+			title: "Stake tokens",
 			description:
-				"Stake tokens in a delegation pool on Starknet. Smart stake: auto-detects whether the user needs to enter the pool or just add to an existing delegation. Supports STRK, WBTC, tBTC, SolvBTC, LBTC.",
-			inputSchema: z.object({
-				amount: z.string().describe("Amount to stake (e.g. '100', '0.01')"),
-				pool: z.string().describe("Staking pool contract address (0x...)"),
+				"Stake STRK or a BTC token with a validator, as a new stake or on top of an existing one. The stake is locked: getting it back takes a request and a waiting period, which the simulation states in 'note'. Tell the user before staking.",
+			input: {
+				amount: z.string().describe("Amount, such as '100', or 'max'"),
+				...target,
 				token: z
 					.string()
 					.optional()
 					.describe(
-						"Token symbol to stake (default: STRK). Supported: STRK, WBTC, tBTC, SolvBTC, LBTC"
+						"Token to stake, such as 'WBTC'. Default: STRK. It must be the pool's token"
 					),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+			},
 		},
-		withErrorHandling(handleStakeTokens)
+		prepareStake
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"staking",
 		"unstake_tokens",
 		{
+			title: "Unstake tokens",
 			description:
-				"Unstake tokens from a pool. Unstaking is a TWO-STEP process: 1. call with action='intent', 2. wait for cooldown, 3. call with action='exit' to complete withdrawal.",
-			inputSchema: z.object({
+				"Take stake back in two steps. action='intent' takes an amount out of the stake and starts the waiting period. action='exit' pays it out to the wallet once that is over; get_stake_status then shows withdrawable=true, and before that the call fails with EXIT_NOT_READY and the time.",
+			input: {
 				action: z
 					.enum(["intent", "exit"])
-					.describe(
-						"'intent' strictly starts the unstaking process, 'exit' completes withdrawal after cooldown."
-					),
-				pool: z.string().describe("Staking pool contract address (0x...)"),
+					.describe("'intent' first, 'exit' after the wait"),
+				...target,
 				amount: z
 					.string()
 					.optional()
-					.describe("Amount to unstake (ONLY required when action='intent')"),
-				token: z
-					.string()
-					.optional()
-					.describe("Token symbol (default: STRK). Must match the pool's token."),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+					.describe("Amount to unstake, or 'max'. Only for action='intent'"),
+				token: poolToken,
+			},
 		},
-		withErrorHandling(handleUnstakeTokens)
+		prepareUnstake
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"staking",
 		"claim_rewards",
 		{
+			title: "Claim staking rewards",
 			description:
-				"Extract earned rewards from a delegation staking pool to the user's wallet. WARNING: This ONLY works with delegation pools, NOT with Endur LST positions (use get_lst_position instead — LST yield is embedded in share price).",
-			inputSchema: z.object({
-				pool: z.string().describe("Staking pool contract address (0x...)"),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+				"Claim the unclaimed STRK rewards of one delegation pool. They go to the reward address of the stake, which is normally the account itself. Not for Endur LSTs, whose yield is part of the share price.",
+			input: { ...target, token: poolToken },
 		},
-		withErrorHandling(handleClaimRewards)
+		prepareClaimRewards
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"staking",
 		"compound_rewards",
 		{
+			title: "Restake staking rewards",
 			description:
-				"Atomically claim delegation staking rewards and re-stake them recursively into the same pool in a single transaction (compound interest). WARNING: This ONLY works with delegation pools, NOT with Endur LST positions (LST yield auto-compounds via share price).",
-			inputSchema: z.object({
-				pool: z.string().describe("Staking pool contract address (0x...)"),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+				"Claim the rewards of one STRK delegation pool and add them to the stake there, in one transaction. BTC pools cannot do this, because their rewards are paid in STRK. Restaked rewards are locked like the stake itself.",
+			input: { ...target, token: poolToken },
 		},
-		withErrorHandling(handleCompoundRewards)
+		prepareCompoundRewards
 	);
-
-	return 8;
 }

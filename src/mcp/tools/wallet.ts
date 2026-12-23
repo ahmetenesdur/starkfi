@@ -1,107 +1,92 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import {
-	handleGetTxStatus,
-	handleGetBalance,
-	handleDeployAccount,
-	handleSendTokens,
-	handleGetPortfolio,
-	handleRebalancePortfolio,
-} from "../handlers/index.js";
-import { withErrorHandling } from "./error-handling.js";
+import { getBalances } from "../../services/tokens/balances.js";
+import { listTokens, resolveToken } from "../../services/tokens/tokens.js";
+import { prepareSend } from "../../services/tokens/transfer.js";
+import { getTransactionStatus } from "../../services/tx/status.js";
+import { openWallet } from "../../services/wallet/context.js";
+import { deployAccount } from "../../services/wallet/deploy.js";
+import type { ToolRegistry } from "../registry.js";
 
-export function registerWalletTools(server: McpServer): number {
-	server.registerTool(
-		"get_tx_status",
-		{
-			description:
-				"Check Starknet transaction status by hash. Use this to verify if a recently submitted transaction has been accepted on L2 or L1.",
-			inputSchema: z.object({
-				hash: z.string().describe("Transaction hash (0x...)"),
-			}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
-		},
-		withErrorHandling(handleGetTxStatus)
-	);
+/** Reused by every tool that can read another account. */
+export const addressInput = z
+	.string()
+	.optional()
+	.describe("Another account to read (0x...). Default: the connected wallet");
 
-	server.registerTool(
+export function registerWalletTools(tools: ToolRegistry): void {
+	tools.query(
+		"wallet",
 		"get_balance",
 		{
+			title: "Token balances",
 			description:
-				"Get native token and ERC-20 token balances on Starknet for the authorized user.",
-			inputSchema: z.object({
+				"Get token balances of the connected wallet, or of any other account. Tokens StarkFi does not list are missing. Tokens listed under 'unavailable' could not be read; do not treat them as zero.",
+			input: {
 				token: z
 					.string()
 					.optional()
 					.describe(
-						"Specific token symbol (e.g. 'STRK', 'ETH', 'USDC'). Omit to fetch all balances."
+						"One token symbol, such as 'STRK'. Default: all tokens StarkFi lists that have a balance"
 					),
-			}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+				address: addressInput,
+			},
 		},
-		withErrorHandling(handleGetBalance)
+		async ({ token, address }) => {
+			const ctx = await openWallet("account", { address });
+			const tokens = token ? [resolveToken(token, ctx.chainId)] : listTokens(ctx.chainId);
+			const { amounts, unavailable } = await getBalances(ctx, tokens);
+			return {
+				network: ctx.network,
+				address: ctx.wallet.address,
+				balances: tokens.flatMap(({ address: contract, symbol, name }) => {
+					const amount = amounts.get(contract);
+					return amount && (token || !amount.isZero())
+						? [{ symbol, name, balance: amount.toUnit() }]
+						: [];
+				}),
+				...(unavailable.length
+					? { unavailable: unavailable.map(({ symbol }) => symbol) }
+					: {}),
+			};
+		}
 	);
 
-	server.registerTool(
+	tools.query(
+		"wallet",
+		"get_tx_status",
+		{
+			title: "Transaction status",
+			description:
+				"Check whether a transaction is confirmed, reverted or still pending. Use it after a TX_PENDING error, before sending anything again.",
+			input: { hash: z.string().describe("Transaction hash (0x...)") },
+		},
+		async ({ hash }) => getTransactionStatus(await openWallet("public"), hash)
+	);
+
+	tools.command(
+		"wallet",
 		"deploy_account",
 		{
+			title: "Deploy the account",
 			description:
-				"Deploy the Starknet smart contract account on-chain. Required once before sending transactions. Safe to call multiple times (idempotent) — returns status if already deployed.",
-			inputSchema: z.object({}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+				"Deploy the wallet's account contract without doing anything else. Rarely needed: the first transaction deploys the account on its own, and simulations work before.",
+			input: {},
 		},
-		withErrorHandling(handleDeployAccount)
+		async (_input, until) => deployAccount(await openWallet("sign"), { until })
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"wallet",
 		"send_tokens",
 		{
-			description:
-				"Transfer tokens to a recipient on Starknet. Set simulate=true to estimate fees without executing.",
-			inputSchema: z.object({
-				amount: z.string().describe("Amount to send (e.g. '0.1', '100')"),
-				token: z.string().describe("Token symbol (e.g. 'STRK', 'ETH', 'USDC')"),
-				recipient: z.string().describe("Recipient Starknet address (0x...)"),
-				simulate: z
-					.boolean()
-					.optional()
-					.describe(
-						"Set true to simulate only — estimates fees without sending a transaction"
-					),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+			title: "Send tokens",
+			description: "Transfer tokens to a Starknet address. Transfers cannot be undone.",
+			input: {
+				amount: z.string().describe("Amount, such as '0.1', or 'max'"),
+				token: z.string().describe("Token symbol, such as 'STRK'"),
+				recipient: z.string().describe("Recipient address (0x...)"),
+			},
 		},
-		withErrorHandling(handleSendTokens)
+		prepareSend
 	);
-
-	server.registerTool(
-		"get_portfolio",
-		{
-			description:
-				"Get complete DeFi portfolio overview: all token balances (with USD values), staking positions, Troves vault positions (APY, shares, amounts), Endur liquid staking positions (xSTRK/xWBTC/etc.), lending positions, DCA orders, and confidential Tongo balances in one call.",
-			inputSchema: z.object({}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
-		},
-		withErrorHandling(handleGetPortfolio)
-	);
-
-	server.registerTool(
-		"rebalance_portfolio",
-		{
-			description:
-				"Rebalance portfolio to match a target allocation. Calculates optimal swaps and executes as a single batch transaction. Supports simulation.",
-			inputSchema: z.object({
-				target: z.string().describe('Target allocation, e.g. "50 ETH, 30 USDC, 20 STRK"'),
-				slippage: z.number().optional().describe("Slippage tolerance % (default: 1)"),
-				simulate: z
-					.boolean()
-					.optional()
-					.describe("Set true to preview plan without executing"),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
-		},
-		withErrorHandling(handleRebalancePortfolio)
-	);
-
-	return 6;
 }

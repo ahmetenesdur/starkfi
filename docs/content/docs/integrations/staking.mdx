@@ -1,0 +1,48 @@
+---
+title: Starknet Staking
+description: Staking with a validator through Starknet's staking contract
+---
+
+Starknet's staking contract lets you delegate tokens to a validator and earn a share of its rewards. StarkFi uses it for `stake`, `unstake` and `rewards`. For a tradable token instead of a locked stake, see [Endur](/docs/integrations/endur).
+
+```bash
+starkfi validators
+starkfi pools karnot
+starkfi stake 10 -v karnot --simulate
+```
+
+> **A stake is locked.** You get it back in two steps, `unstake intent` and `unstake exit`, with a waiting period in between: 7 days on mainnet at the time of writing. StarkFi reads the period from the contract and shows it before you stake.
+
+## Trusted for
+
+- **The staking contract** holds the stake and defines the waiting period. Its governance can change the period.
+- **The validator** earns the rewards and keeps a commission.
+- **The names of validators** come from the [Starkzap SDK](/docs/integrations/starkzap), not from the chain. For a validator without a name there, use its staker address.
+
+## What is checked
+
+- A pool has to be listed by the staking contract for the validator it names. Anyone can deploy a contract that looks like a pool.
+- The token has to be the pool's token. `stake` uses STRK unless you name another, whatever the pool takes.
+- A part of a validator's name works only if it fits exactly one.
+
+## Good to know
+
+- **Rewards are paid in STRK,** also for stakes in BTC tokens. Restaking them in the same pool therefore works only for STRK pools.
+- Rewards go to the reward address of the stake. If it is not your account, StarkFi says so.
+- **A validator can leave staking.** Its pools then earn nothing. You can take your stake out without a waiting period. `starkfi stake-status` also finds stakes with validators that have left.
+- A second `intent` for the same pool would replace the first and restart the waiting period. StarkFi refuses it.
+- `stake-status` covers validators that StarkFi knows by name. For another one, name its staker address: `starkfi stake-status 0x0725...`.
+- Pools of the first contract version are not supported.
+
+## Contracts
+
+| | |
+| --- | --- |
+| Staking contract, mainnet | `0x00ca1702e64c81d9a07b86bd2c540188d92a2c73cf5cc0e508d949015e7e84a7` |
+| Staking contract, Sepolia | `0x03745ab04a431fc02871a139be6b93d9260b0ff3e779ad9c8b377183b23109f1` |
+
+## See also
+
+- [Staking commands](/docs/cli/staking)
+- [Staking tools](/docs/mcp/tools-staking)
+- [Staking in the Starknet documentation](https://docs.starknet.io/learn/protocol/staking)

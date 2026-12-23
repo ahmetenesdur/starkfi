@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest a command, MCP tool, protocol integration or other change.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what stops you today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The behavior you want. For a command or MCP tool, show an example call and its output.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other approaches or workarounds you considered.
+  - type: textarea
+    id: protocol
+    attributes:
+      label: Protocol details
+      description: For a new integration, link the contracts, documentation and audits, and say whether it is deployed on Sepolia.

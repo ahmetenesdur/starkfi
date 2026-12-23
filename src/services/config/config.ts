@@ -1,98 +1,48 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import { CONFIG_DIR } from "../../lib/config.js";
-
-export interface StarkfiConfig {
-	rpcUrl?: string;
-	network?: "mainnet" | "sepolia";
-	gasfreeMode?: boolean; // developer-sponsored gas
-	gasToken?: string; // paymaster gas token (default: STRK)
-	[key: string]: unknown;
-}
+import { ErrorCode, StarkfiError } from "../../lib/errors.js";
+import { readPrivateFile, writePrivateFile } from "../../lib/private-file.js";
+import { NETWORKS } from "../../lib/types.js";
 
 const CONFIG_FILE = join(CONFIG_DIR, "config.json");
 
-export class ConfigService {
-	private static instance: ConfigService;
-	private config: StarkfiConfig;
-	private lastMtime = 0;
+const configSchema = z.object({
+	rpcUrl: z.string().optional(),
+	network: z.enum(NETWORKS).optional(),
+	/** Sponsored gas: the auth server's (or AVNU_PAYMASTER_API_KEY's) credits pay. */
+	gasfreeMode: z.boolean().optional(),
+	/** Symbol of the token that pays gas through the paymaster. Default: STRK. */
+	gasToken: z.string().optional(),
+	/** Pay network fees in STRK straight from the account, without a paymaster. */
+	directFees: z.boolean().optional(),
+});
 
-	private constructor() {
-		this.config = this.load();
-		this.updateMtime();
+export type StarkfiConfig = z.infer<typeof configSchema>;
+
+/** Settings on disk. An unreadable file is an error: ignoring it could switch the network silently. */
+export function readConfig(): StarkfiConfig {
+	const raw = readPrivateFile(CONFIG_FILE);
+	if (raw === null) return {};
+	try {
+		return configSchema.parse(JSON.parse(raw));
+	} catch (error) {
+		throw new StarkfiError(
+			ErrorCode.INVALID_CONFIG,
+			`${CONFIG_FILE} is not a valid StarkFi configuration. Fix it, or run 'starkfi config reset'.`,
+			undefined,
+			{ cause: error }
+		);
 	}
+}
 
-	static getInstance(): ConfigService {
-		if (!ConfigService.instance) {
-			ConfigService.instance = new ConfigService();
-		}
-		return ConfigService.instance;
-	}
+/** Applies a partial change; `undefined` removes a setting. */
+export function updateConfig(change: Partial<StarkfiConfig>): StarkfiConfig {
+	const next = configSchema.parse({ ...readConfig(), ...change });
+	writePrivateFile(CONFIG_FILE, JSON.stringify(next, null, 2));
+	return next;
+}
 
-	get(key: string): unknown {
-		this.refreshIfChanged();
-		return this.config[key];
-	}
-
-	set(key: string, value: unknown): void {
-		this.config[key] = value;
-		this.save();
-	}
-
-	delete(key: string): void {
-		delete this.config[key];
-		this.save();
-	}
-
-	clear(): void {
-		this.config = {};
-		this.save();
-	}
-
-	getAll(): StarkfiConfig {
-		this.refreshIfChanged();
-		return { ...this.config };
-	}
-
-	private refreshIfChanged(): void {
-		try {
-			if (!existsSync(CONFIG_FILE)) return;
-			const mtime = statSync(CONFIG_FILE).mtimeMs;
-			if (mtime > this.lastMtime) {
-				this.config = this.load();
-				this.lastMtime = mtime;
-			}
-		} catch {
-			// File may have been deleted between check and stat
-		}
-	}
-
-	private updateMtime(): void {
-		try {
-			if (existsSync(CONFIG_FILE)) {
-				this.lastMtime = statSync(CONFIG_FILE).mtimeMs;
-			}
-		} catch {
-			// Ignore
-		}
-	}
-
-	private load(): StarkfiConfig {
-		if (!existsSync(CONFIG_FILE)) return {};
-
-		try {
-			const raw = readFileSync(CONFIG_FILE, "utf-8");
-			return JSON.parse(raw) as StarkfiConfig;
-		} catch {
-			return {};
-		}
-	}
-
-	private save(): void {
-		if (!existsSync(CONFIG_DIR)) {
-			mkdirSync(CONFIG_DIR, { recursive: true });
-		}
-		writeFileSync(CONFIG_FILE, JSON.stringify(this.config, null, 2), "utf-8");
-		this.updateMtime();
-	}
+export function resetConfig(): void {
+	writePrivateFile(CONFIG_FILE, "{}");
 }

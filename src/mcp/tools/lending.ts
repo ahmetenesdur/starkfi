@@ -1,256 +1,265 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { prepareLendAuto } from "../../services/vesu/auto-rebalance.js";
 import {
-	handleListLendingPools,
-	handleGetLendingPosition,
-	handleSupplyAssets,
-	handleWithdrawAssets,
-	handleBorrowAssets,
-	handleRepayDebt,
-	handleClosePosition,
-	handleMonitorLendingPosition,
-	handleAutoRebalanceLending,
-	handleQuoteHealth,
-} from "../handlers/index.js";
-import { withErrorHandling } from "./error-handling.js";
+	prepareLendBorrow,
+	prepareLendClose,
+	prepareLendRepay,
+	prepareLendSupply,
+	prepareLendWithdraw,
+} from "../../services/vesu/lending.js";
+import { monitorPositions, presentLendingMonitor } from "../../services/vesu/monitor.js";
+import { listLendingPools, presentLendingPools } from "../../services/vesu/pools.js";
+import { getLendingPositions, presentLendingPositions } from "../../services/vesu/positions.js";
+import {
+	LENDING_QUOTE_ACTIONS,
+	presentLendingQuote,
+	quoteLendingHealth,
+} from "../../services/vesu/quote.js";
+import { openWallet } from "../../services/wallet/context.js";
+import type { ToolRegistry } from "../registry.js";
+import { addressInput } from "./wallet.js";
 
-export function registerLendingTools(server: McpServer): number {
-	server.registerTool(
+const HEALTH_FACTOR =
+	"Health factor = collateral value × the pair's max LTV / debt value; Vesu can liquidate a loan below 1.";
+
+const pool = z.string().describe("Pool name, such as 'Prime', or its address (0x...)");
+const collateralToken = z.string().describe("Collateral token of the loan, such as 'ETH'");
+const borrowToken = z.string().describe("Borrowed token, such as 'USDC'");
+
+const filter = {
+	pool: z.string().optional().describe("Only this pool, by name or address"),
+	collateral_token: z.string().optional().describe("Only this supplied or collateral token"),
+	borrow_token: z.string().optional().describe("Only loans of this token"),
+};
+
+export function registerLendingTools(tools: ToolRegistry): void {
+	tools.query(
+		"lending",
 		"list_lending_pools",
 		{
+			title: "Lending pools",
 			description:
-				"List available Vesu V2 lending pools on Starknet with their supported collateral/debt pairs. Use this FIRST to discover available pools before supplying, borrowing, or checking positions.",
-			inputSchema: z.object({
+				"List the Vesu V2 lending pools with their tokens, supply APY, borrow APR and how much is lent out. Use it to find the exact name of a pool before supplying or borrowing; several names are similar. Tokens with canBeBorrowed=false only serve as collateral.",
+			input: {
 				name: z
 					.string()
 					.optional()
-					.describe("Filter pools by name (partial match). Omit to list all."),
-			}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+					.describe("Part of a pool name, or an address. Default: all pools"),
+			},
 		},
-		withErrorHandling(handleListLendingPools)
+		async ({ name }) =>
+			presentLendingPools(await listLendingPools(await openWallet("public"), name))
 	);
 
-	server.registerTool(
+	tools.query(
+		"lending",
 		"get_lending_position",
 		{
-			description:
-				"Get the user's lending position in a specific Vesu pool: collateral, debt, the pair's max LTV, and health factor (collateral value × max LTV / debt value; below 1.0 the position can be liquidated).",
-			inputSchema: z.object({
-				pool: z
-					.string()
-					.describe("Pool name (e.g. 'Prime', 'Re7') or contract address (0x...)"),
-				collateral_token: z
-					.string()
-					.describe("Collateral token symbol (e.g. 'ETH', 'STRK')"),
-				borrow_token: z
-					.string()
-					.optional()
-					.describe("Borrow token symbol (e.g. 'USDC', 'USDT')"),
-			}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+			title: "Lending positions",
+			description: `Get what an account has on Vesu: supplied tokens (type 'earn') and loans (type 'borrow') with health factor, LTV and liquidation price. Without inputs it returns everything; each input narrows the selection. A change can take a few seconds to show up; with pool, collateral_token and borrow_token all set, the loan is read from the chain and always current. ${HEALTH_FACTOR} healthFactor null means there is no debt.`,
+			input: { ...filter, address: addressInput },
 		},
-		withErrorHandling(handleGetLendingPosition)
+		async ({ address, ...input }) => {
+			const ctx = await openWallet("account", { address });
+			return presentLendingPositions(ctx, await getLendingPositions(ctx, toFilter(input)));
+		}
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"lending",
 		"supply_assets",
 		{
+			title: "Supply to a pool",
 			description:
-				"Supply (lend) tokens into a Vesu V2 pool to earn interest as an earn position.",
-			inputSchema: z.object({
-				pool: z
-					.string()
-					.describe("Pool name (e.g. 'Prime', 'Re7') or contract address (0x...)"),
-				amount: z.string().describe("Amount to supply (e.g. '100', '0.5')"),
-				token: z.string().describe("Token symbol to supply (e.g. 'STRK', 'ETH', 'USDC')"),
-				simulate: z
-					.boolean()
-					.optional()
-					.describe("Set true to estimate fees without executing"),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+				"Supply tokens to a Vesu pool to earn interest. Only pools from list_lending_pools take new funds; others are refused, because anyone can create a pool. It does not add collateral to a loan; borrow_assets with borrow_amount '0' does that.",
+			input: {
+				pool,
+				amount: z.string().describe("Amount, such as '100', or 'max'"),
+				token: z.string().describe("Token to supply, such as 'USDC'"),
+			},
 		},
-		withErrorHandling(handleSupplyAssets)
+		prepareLendSupply
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"lending",
 		"withdraw_assets",
 		{
-			description: "Withdraw previously supplied tokens from a Vesu V2 lending pool.",
-			inputSchema: z.object({
-				pool: z
-					.string()
-					.describe("Pool name (e.g. 'Prime', 'Re7') or contract address (0x...)"),
-				amount: z.string().describe("Amount to withdraw (e.g. '100', '0.5')"),
-				token: z.string().describe("Token symbol to withdraw (e.g. 'STRK', 'ETH', 'USDC')"),
-				simulate: z
-					.boolean()
-					.optional()
-					.describe("Set true to estimate fees without executing"),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+			title: "Withdraw from a pool",
+			description:
+				"Withdraw supplied tokens (positions of type 'earn') from a Vesu pool. It does not touch the collateral of a loan; close_position returns that.",
+			input: {
+				pool,
+				amount: z.string().describe("Amount, such as '50', or 'max' for everything"),
+				token: z.string().describe("Token to withdraw, such as 'USDC'"),
+			},
 		},
-		withErrorHandling(handleWithdrawAssets)
+		prepareLendWithdraw
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"lending",
 		"borrow_assets",
 		{
-			description:
-				"Borrow tokens from a Vesu V2 pool by supplying collateral. Atomically deposits collateral and borrows the debt asset in a single transaction.",
-			inputSchema: z.object({
-				pool: z
-					.string()
-					.describe("Pool name (e.g. 'Prime', 'Re7') or contract address (0x...)"),
+			title: "Borrow against collateral",
+			description: `Add collateral to a Vesu pool from list_lending_pools and borrow against it in one transaction. ${HEALTH_FACTOR} A loan that would end at 1 or less is refused. Call it with simulate=true first and show the user the resulting healthFactor.`,
+			input: {
+				pool,
 				collateral_amount: z
 					.string()
-					.describe("Collateral amount to deposit (e.g. '1000')"),
-				collateral_token: z
+					.describe(
+						"Collateral to add, such as '0.5', or 'max'. '0' borrows against the collateral already in the loan"
+					),
+				collateral_token: z.string().describe("Collateral token, such as 'ETH'"),
+				borrow_amount: z
 					.string()
-					.describe("Collateral token symbol (e.g. 'STRK', 'ETH')"),
-				borrow_amount: z.string().describe("Amount to borrow (e.g. '100')"),
-				borrow_token: z.string().describe("Token to borrow (e.g. 'USDC', 'USDT')"),
+					.describe("Amount to borrow, such as '100'. '0' only adds collateral"),
+				borrow_token: z.string().describe("Token to borrow, such as 'USDC'"),
 				use_supplied: z
 					.boolean()
 					.optional()
 					.describe(
-						"Set to true to use previously supplied yield tokens as collateral via Multicall instead of transferring fresh tokens from wallet."
+						"true: take the collateral out of the tokens the user has supplied to this pool instead of the wallet. Only collateral_amount is moved"
 					),
-				simulate: z
-					.boolean()
-					.optional()
-					.describe("Set true to estimate fees without executing"),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+			},
 		},
-		withErrorHandling(handleBorrowAssets)
+		(ctx, input) =>
+			prepareLendBorrow(ctx, {
+				pool: input.pool,
+				collateralAmount: input.collateral_amount,
+				collateralToken: input.collateral_token,
+				borrowAmount: input.borrow_amount,
+				borrowToken: input.borrow_token,
+				useSupplied: input.use_supplied,
+			})
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"lending",
 		"repay_debt",
 		{
+			title: "Repay a loan",
 			description:
-				"Repay borrowed tokens on an existing Vesu V2 lending position. Approves and repays the specified amount of debt.",
-			inputSchema: z.object({
-				pool: z
-					.string()
-					.describe("Pool name (e.g. 'Prime', 'Re7') or contract address (0x...)"),
-				amount: z.string().describe("Amount to repay (e.g. '50', '100')"),
-				token: z.string().describe("Token to repay (e.g. 'USDC', 'USDT')"),
-				collateral_token: z
-					.string()
-					.describe(
-						"Collateral token of the position (e.g. 'ETH', 'STRK'). Needed to identify the position."
-					),
-				simulate: z
-					.boolean()
-					.optional()
-					.describe("Set true to estimate fees without executing"),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+				"Repay a Vesu loan in part, or with amount 'max' all of it including the latest interest. The collateral stays in the pool; close_position repays everything and returns it.",
+			input: {
+				pool,
+				amount: z.string().describe("Amount, such as '50', or 'max' for all debt"),
+				token: borrowToken,
+				collateral_token: collateralToken,
+			},
 		},
-		withErrorHandling(handleRepayDebt)
+		(ctx, { collateral_token, ...input }) =>
+			prepareLendRepay(ctx, { ...input, collateralToken: collateral_token })
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"lending",
 		"close_position",
 		{
+			title: "Close a loan",
 			description:
-				"Atomically close an active Vesu V2 lending position. Repays all outstanding debt and withdraws all collateral in a single transaction.",
-			inputSchema: z.object({
-				pool: z
-					.string()
-					.describe("Pool name (e.g. 'Prime', 'Re7') or contract address (0x...)"),
-				collateral_token: z
-					.string()
-					.describe("Collateral token symbol of the position (e.g. 'STRK', 'ETH')"),
-				debt_token: z
-					.string()
-					.describe("Borrowed token symbol of the position (e.g. 'USDC', 'USDT')"),
-				simulate: z
-					.boolean()
-					.optional()
-					.describe("Set true to estimate fees without executing"),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+				"Repay all debt of a Vesu loan and take out all its collateral in one transaction. The wallet must hold enough of the borrowed token. It also returns the collateral of a loan that is already repaid.",
+			input: { pool, collateral_token: collateralToken, debt_token: borrowToken },
 		},
-		withErrorHandling(handleClosePosition)
+		(ctx, input) =>
+			prepareLendClose(ctx, {
+				pool: input.pool,
+				collateralToken: input.collateral_token,
+				borrowToken: input.debt_token,
+			})
 	);
 
-	server.registerTool(
+	tools.query(
+		"lending",
 		"monitor_lending_position",
 		{
-			description:
-				"Monitor health factors across lending positions. Health factor = collateral value × the pair's max LTV / debt value; below 1.0 Vesu can liquidate the position. Returns alerts and recommendations when the health factor drops below thresholds (WARNING ≤ 1.3, DANGER ≤ 1.1, CRITICAL ≤ 1.05). Omit pool to scan all pools.",
-			inputSchema: z.object({
-				pool: z
-					.string()
-					.optional()
-					.describe("Pool name or address. Omit to scan all pools."),
-				collateral_token: z
-					.string()
-					.optional()
-					.describe("Collateral token symbol (required with pool)"),
-				borrow_token: z
-					.string()
-					.optional()
-					.describe("Debt token symbol (required with pool)"),
+			title: "Liquidation risk",
+			description: `Check loans on Vesu for liquidation risk, the riskiest first. ${HEALTH_FACTOR} A loan at or below the threshold gets an alert and a recommendation with the exact amount to repay or to add; auto_rebalance_lending carries it out. Without pool and tokens it checks every loan.`,
+			input: {
+				...filter,
 				warning_threshold: z
 					.number()
 					.optional()
-					.describe("Custom warning threshold (default: 1.3)"),
-			}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+					.describe("Health factor that needs attention. Default: 1.3"),
+				address: addressInput,
+			},
 		},
-		withErrorHandling(handleMonitorLendingPosition)
+		async ({ address, warning_threshold, ...input }) => {
+			const ctx = await openWallet("account", { address });
+			const report = await monitorPositions(ctx, {
+				...toFilter(input),
+				warningThreshold: warning_threshold,
+			});
+			return presentLendingMonitor(ctx, report);
+		}
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"lending",
 		"auto_rebalance_lending",
 		{
-			description:
-				"Automatically adjust a lending position's health factor (collateral value × the pair's max LTV / debt value; 1.0 = liquidation) via repay or add-collateral. Refuses to act unless the provider's projected health factor reaches the target and improves on the current one. Supports simulation mode.",
-			inputSchema: z.object({
-				pool: z.string().describe("Pool name or address"),
-				collateral_token: z.string().describe("Collateral token symbol"),
-				borrow_token: z.string().describe("Debt token symbol"),
+			title: "Raise a loan's health factor",
+			description: `Bring a Vesu loan to a target health factor with the least that is enough: a repayment, or more collateral, both paid from the wallet. ${HEALTH_FACTOR} It is an error when the loan is at the target already.`,
+			input: {
+				pool,
+				collateral_token: collateralToken,
+				borrow_token: borrowToken,
 				strategy: z
 					.enum(["repay", "add-collateral", "auto"])
 					.optional()
-					.describe("Adjustment strategy (default: auto)"),
+					.describe(
+						"Default: auto, which repays if the wallet can, else adds collateral"
+					),
 				target_health_factor: z
 					.number()
 					.optional()
-					.describe("Target health factor (default: 1.3)"),
-				simulate: z
-					.boolean()
-					.optional()
-					.describe("Set true to estimate fees without executing"),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+					.describe("Health factor to reach. Default: 1.3"),
+			},
 		},
-		withErrorHandling(handleAutoRebalanceLending)
+		(ctx, input) =>
+			prepareLendAuto(ctx, {
+				pool: input.pool,
+				collateralToken: input.collateral_token,
+				borrowToken: input.borrow_token,
+				strategy: input.strategy,
+				targetHealthFactor: input.target_health_factor,
+			})
 	);
 
-	server.registerTool(
+	tools.query(
+		"lending",
 		"lending_quote_health",
 		{
-			description:
-				"Simulate the impact of a lending action on the position's health factor (collateral value × the pair's max LTV / debt value; 1.0 = liquidation) WITHOUT executing. Returns current and projected health; the projection is available for borrow and repay only.",
-			inputSchema: z.object({
-				pool: z.string().describe("Pool name or address"),
-				collateral_token: z.string().describe("Collateral token symbol"),
-				debt_token: z.string().describe("Debt token symbol"),
+			title: "Preview a loan's health",
+			description: `Show what one change would do to the health factor and LTV of a loan on Vesu, at current prices and without a transaction. It works before the wallet holds the tokens. ${HEALTH_FACTOR} To preview new collateral and a loan together, call borrow_assets with simulate=true.`,
+			input: {
+				pool,
+				collateral_token: collateralToken,
+				debt_token: borrowToken,
 				action: z
-					.enum(["borrow", "repay", "deposit", "withdraw"])
-					.describe("Action to simulate"),
-				amount: z.string().describe("Amount for the action"),
-			}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+					.enum(LENDING_QUOTE_ACTIONS)
+					.describe(
+						"borrow or repay the debt token; deposit or withdraw collateral of this loan"
+					),
+				amount: z.string().describe("Amount of the action, such as '100'"),
+				address: addressInput,
+			},
 		},
-		withErrorHandling(handleQuoteHealth)
+		async ({ address, ...input }) =>
+			presentLendingQuote(
+				await quoteLendingHealth(await openWallet("account", { address }), {
+					pool: input.pool,
+					collateralToken: input.collateral_token,
+					borrowToken: input.debt_token,
+					action: input.action,
+					amount: input.amount,
+				})
+			)
 	);
-
-	return 10;
 }
+
+const toFilter = (input: { pool?: string; collateral_token?: string; borrow_token?: string }) => ({
+	pool: input.pool,
+	collateralToken: input.collateral_token,
+	borrowToken: input.borrow_token,
+});

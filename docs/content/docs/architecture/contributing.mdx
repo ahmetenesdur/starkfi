@@ -1,120 +1,123 @@
 ---
-title: Development & Contributing
-description: Set up your local environment, build, lint, and contribute to StarkFi
+title: Contributing
+description: Run StarkFi from source, and add a protocol
 ---
 
-## Prerequisites
+[CONTRIBUTING.md](https://github.com/ahmetenesdur/starkfi/blob/main/CONTRIBUTING.md) is the full guide: checks, tests, commit messages and releases. For a new command, tool or protocol, open a [feature request](https://github.com/ahmetenesdur/starkfi/issues/new/choose) first. Report vulnerabilities [privately](https://github.com/ahmetenesdur/starkfi/security/advisories/new).
 
-- **Node.js** v22 or later
-- **pnpm** (recommended) — install via `npm install -g pnpm`
-- **Git**
+## Run from source
 
-## Local Setup
+You need Git, Node.js 22.15 or later and pnpm. `corepack enable` provides the pnpm version that the repository pins.
 
 ```bash
-# Clone the repository
 git clone https://github.com/ahmetenesdur/starkfi.git
 cd starkfi
-
-# Install dependencies
+corepack enable
 pnpm install
+pnpm dev --help
 ```
 
-## Build
-
-Compile TypeScript to the `dist/` directory:
+`pnpm dev` runs the CLI without a build:
 
 ```bash
-pnpm build
+pnpm dev quote 100 USDC STRK
+pnpm dev trade 10 STRK USDC --simulate
 ```
 
-This produces production-ready JavaScript in `dist/`. The `prepublishOnly` script runs `pnpm build` automatically before `npm publish`.
+`server/` and `docs/` are separate packages. Run `pnpm install` in each one you work on.
 
-## Dev Mode
-
-Run the CLI directly from TypeScript source via [tsx](https://github.com/privatenumber/tsx):
+## Checks
 
 ```bash
-pnpm dev balance
-pnpm dev trade 100 USDC ETH --simulate
-pnpm dev config list
+pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build
 ```
 
-## Lint & Format
+Tests run offline. Never use real keys or funds in them. To try a transaction by hand, use `--simulate` or Sepolia.
 
-StarkFi uses **ESLint** for linting and **Prettier** for code formatting, both configured for TypeScript strict mode:
+## Add a protocol
 
-```bash
-pnpm lint          # Check for lint issues
-pnpm lint:fix      # Auto-fix lint issues
-pnpm format        # Format all source files
-pnpm format:check  # Check formatting without writing
-pnpm typecheck     # TypeScript type checking (no emit)
+A protocol consists of a service, a command and an MCP tool. Read [the path of a transaction](/docs/architecture#the-path-of-a-transaction) first.
+
+### 1. The service
+
+Create `src/services/<protocol>/` with one function per action: `prepareX(ctx, input): Promise<Operation>`. It validates the input, builds the calls and declares what they do. It never sends anything.
+
+```ts
+export async function prepareExampleDeposit(
+	ctx: WalletContext,
+	input: { amount: string; token: string }
+): Promise<Operation> {
+	const token = resolveToken(input.token, ctx.chainId);
+	const amount = await parseSpend(ctx, input.amount, token);
+	return {
+		action: "example-deposit",
+		builder: ctx.wallet
+			.tx()
+			.approve(token, VAULT, amount)
+			.add({
+				contractAddress: VAULT,
+				entrypoint: "deposit",
+				calldata: [...u256Args(amount.toBase()), ctx.wallet.address],
+			}),
+		spends: [{ token, amount }],
+		details: { amount: formatAmount(amount) },
+		done: "Deposit confirmed",
+	};
+}
 ```
 
-## Auth Server
+- **`spends` is a promise.** StarkFi refuses to sign when the simulation shows more. It is also what spending limits count.
+- **Declare the rest:** `receives` for the least that must arrive, `burns` for share tokens that are given back (with `max`), `passes` for tokens that only pass through, `recipients` for accounts of other people.
+- **Reads** return typed values. They never turn a failure into zero or an empty list.
+- **Do not trust an API's calls.** Check contract, function, amount and receiver before you use them. `src/services/troves/calls.ts` is an example. The simulation does not show who gets the shares of a deposit.
+- **Put what the user must know into `note`:** waiting periods, funds that arrive later.
+- **Throw `StarkfiError`** with a specific code.
 
-The auth server (`server/`) must be running for authentication, signing, and gas abstraction. See the [Auth Server](/docs/architecture/auth-server) page for full setup instructions.
+### 2. The command
 
-Quick start:
+Add a file in `src/commands/<group>/`. `transactionCommand` adds `--simulate` and `--json`, and takes care of limits, approval, sending and output. `queryCommand` does the same for reads.
 
-```bash
-cd server
-pnpm install
-cp .env.example .env   # Add your Privy credentials
-pnpm dev
+```ts
+transactionCommand<[amount: string], { token: string }>(
+	program
+		.command("example-deposit")
+		.description("Deposit tokens into the Example vault")
+		.argument("<amount>", 'Amount, or "max"')
+		.option("-t, --token <symbol>", "Token to deposit", "STRK"),
+	({ app, ctx, args: [amount], options }) =>
+		app.prepareExampleDeposit(ctx, { amount, token: options.token })
+);
 ```
 
-## Project Scripts
+Register it in `src/cli/program.ts`, and export the service in `src/cli/runtime.ts`. Commands reach services only through `app` and import them only as types, so that `--help` does not load the SDKs.
 
-| Script              | Description                  |
-| ------------------- | ---------------------------- |
-| `pnpm build`        | Compile TypeScript → `dist/` |
-| `pnpm dev`          | Run from source with tsx     |
-| `pnpm start`        | Run compiled build           |
-| `pnpm lint`         | ESLint check                 |
-| `pnpm lint:fix`     | ESLint auto-fix              |
-| `pnpm format`       | Prettier format              |
-| `pnpm format:check` | Prettier check               |
-| `pnpm typecheck`    | TypeScript type check        |
-| `pnpm mcp-start`    | Start MCP server (compiled)  |
+### 3. The MCP tool
 
-## Contributing
+Add a file in `src/mcp/tools/` and register it in `src/mcp/server.ts`. `tools.transaction` adds `simulate` and the annotations, and `tools.query` is for reads.
 
-Contributions are welcome! Here's how to get started:
+```ts
+tools.transaction(
+	"example",
+	"example_deposit",
+	{
+		title: "Deposit into the Example vault",
+		description: "Deposit tokens into the Example vault. Withdrawing takes a day.",
+		input: {
+			amount: z.string().describe("Amount, such as '100', or 'max'"),
+			token: z.string().describe("Token symbol, such as 'STRK'"),
+		},
+	},
+	prepareExampleDeposit
+);
+```
 
-1. **Fork** the repository and create a feature branch
-2. **Install** dependencies: `pnpm install`
-3. **Make** your changes following the existing code style:
-    - TypeScript strict mode
-    - ESLint + Prettier formatting
-    - Service layer isolation (see [Architecture](/docs/architecture))
-4. **Build** and verify:
-    ```bash
-    pnpm build && pnpm lint
-    ```
-5. **Submit** a pull request with a clear description of your changes
+A new group also needs an entry in `TOOLSETS` in `src/mcp/registry.ts`, in the help of `mcp-start`, and in `scripts/generate-docs.ts`. The description tells the model when to use the tool and what it costs the user.
 
-### Code Style Guidelines
+`src/services/tokens/transfer.ts`, `src/commands/wallet/wallet.ts` and `src/mcp/tools/wallet.ts` are the smallest complete example.
 
-- Use the existing patterns — service layer isolation, Zod schemas, error handling via `StarkfiError`
-- All network operations should use `withRetry()` for automatic retry
-- New CLI commands go in `src/commands/<group>/`
-- New MCP tools need a registration file in `src/mcp/tools/` and a handler in `src/mcp/handlers/`
-- New services go in `src/services/<name>/`
+### 4. Tests and documentation
 
-### Bug Reports & Feature Requests
-
-For bugs and feature requests, please [open an issue](https://github.com/ahmetenesdur/starkfi/issues) with:
-
-- A clear description of the problem or feature
-- Steps to reproduce (for bugs)
-- Expected vs actual behavior
-
----
-
-## See Also
-
-- **[Architecture Overview](/docs/architecture)** — Directory structure, design patterns, and tech stack
-- **[Error Handling](/docs/architecture/error-handling)** — How to use `StarkfiError` and `withRetry()`
-- **[Auth Server](/docs/architecture/auth-server)** — Server setup for local development
+- Test what a user can observe: the calls, the declared amounts, the errors. Stub the network at its boundary.
+- Run `pnpm docs:generate` to update the command and tool reference.
+- Update `MCP.md`, the matching skill and the page under [Integrations](/docs/integrations/starkzap). A test compares the tools in `MCP.md` and all commands in the documentation with the code.
+- List the change under `[Unreleased]` in `CHANGELOG.md`.

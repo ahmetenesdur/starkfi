@@ -1,72 +1,52 @@
 ---
 title: Installation
-description: Start using StarkFi instantly with npx — no install required
+description: Install StarkFi with npm, or run it with npx
 ---
 
-## Requirements
+You need [Node.js](https://nodejs.org) 22.12 or later. `node --version` shows yours.
 
-- **Node.js** 22 or later
-- **npm**, **pnpm**, or **yarn**
-- **A StarkFi auth server** for sign-in and transactions. The hosted default (`https://starkfi-production.up.railway.app`) is currently offline, so run your own and set `STARKFI_API_URL`: see [Self-hosting the auth server](/docs/authentication#self-hosting-the-auth-server).
-
-## Run Instantly with npx (Recommended)
-
-No installation needed — run any command directly with `npx`:
+## Install with npm
 
 ```bash
-npx starkfi@latest trade 0.1 ETH USDC
-```
-
-This downloads the latest version on-the-fly and runs it. Always up-to-date, zero setup. This is the recommended way to use StarkFi.
-
-Verify it works:
-
-```bash
-npx starkfi@latest --version
-```
-
-## Install Globally (Optional)
-
-If you prefer a shorter command, you can install globally:
-
-```bash tab="npm"
-npm i -g starkfi@latest
-```
-
-```bash tab="pnpm"
-pnpm add -g starkfi@latest
-```
-
-```bash tab="yarn"
-yarn global add starkfi@latest
-```
-
-After global install, you can use the shorter `starkfi` command directly:
-
-```bash
+npm install -g starkfi
 starkfi --version
 ```
 
-## What's Included
+Run the first command again to update. `npm uninstall -g starkfi` removes the program, but not your wallets and settings; [Files](/docs/configuration#files) lists where they are.
 
-The `starkfi` package ships everything in a single package:
-
-| Component        | What It Includes                                                  |
-| ---------------- | ----------------------------------------------------------------- |
-| **CLI**          | 50 commands across 14 groups — trading, staking, lending, DCA, troves, LST, confidential, batch, portfolio, and more |
-| **MCP Server**   | 51 typed tools — start with `npx starkfi@latest mcp-start`       |
-| **Agent Skills** | 12 pre-packaged workflows in the `skills/` folder                 |
-
-## Verify Setup
+## Run without installing
 
 ```bash
-# Show all available commands
 npx starkfi@latest --help
-
-# Check current configuration
-npx starkfi@latest config list
 ```
 
-## Next Step
+`npx` downloads the newest version the first time and whenever a newer one is released. For scripts and servers, name a fixed version instead of `latest`, so that an update does not surprise you.
 
-After setup, **[authenticate your wallet](/docs/authentication)** to start using StarkFi.
+The examples in this documentation use the installed command. Put `npx starkfi@latest` in place of `starkfi` if you did not install it.
+
+## Connect an AI agent
+
+Most MCP clients read a configuration like this one:
+
+```json
+{
+  "mcpServers": {
+    "starkfi": {
+      "command": "npx",
+      "args": ["-y", "starkfi@latest", "mcp-start"]
+    }
+  }
+}
+```
+
+[MCP setup](/docs/mcp/setup) shows where each client keeps it, and how the server gets access to a wallet.
+
+## Next step
+
+[Set up a wallet](/docs/authentication). To look around first, try commands that need none:
+
+```bash
+starkfi quote 1 ETH USDC
+starkfi lend-pools
+starkfi validators
+```

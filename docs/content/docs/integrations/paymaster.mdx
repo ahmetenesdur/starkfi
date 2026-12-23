@@ -1,93 +1,70 @@
 ---
-title: AVNU Paymaster
-description: Gas abstraction — Gasfree and Gasless transaction modes
+title: Paymaster
+description: How StarkFi pays network fees through AVNU, and what that costs you
 ---
 
-## Overview
+Starknet charges a fee for every transaction, in STRK. A paymaster is a service that pays this fee and is paid back in another token, or by a sponsor. StarkFi uses the [AVNU paymaster](https://docs.avnu.fi/docs/paymaster) by default.
 
-StarkFi integrates with the [AVNU Paymaster](https://www.avnu.fi) to enable gas abstraction on Starknet. This allows users to transact without holding native STRK for gas fees.
+## Three ways to pay
 
-## Two Modes
+| Mode | Who pays | Set it with |
+| --- | --- | --- |
+| Gasless (default) | You, in a token of your choice; STRK unless you change it | `starkfi config set-gas-token USDC` |
+| Direct | You, in STRK, without a paymaster | `starkfi config set-gas-token direct` |
+| Gasfree | A sponsor | `starkfi config set-gasfree on` |
 
-StarkFi supports two mutually exclusive gas abstraction modes. Only one can be active at a time.
+Only one mode is active. Choosing one ends the other. `starkfi config list` shows the current one.
 
-### Gasfree (Developer Sponsors Gas)
+The accepted tokens depend on the network. If a token is not accepted, the error lists those that are.
 
-The developer pre-funds the Paymaster with credits. Users execute transactions with **zero gas cost** — the developer covers all fees.
+### Gasfree needs a sponsor
 
-```bash
-starkfi config set-gasfree on
-```
+Somebody has to have credits at the [AVNU portal](https://portal.avnu.fi):
 
-Under the hood, transactions are sent with `feeMode: { type: "paymaster", gasToken }` to the AVNU Paymaster endpoint.
+- With a wallet on your machine, set `AVNU_PAYMASTER_API_KEY` to your own API key.
+- With an auth server, its operator sets `AVNU_API_KEY` there. The server limits sponsored transactions to 50 per day and user.
 
-| Best for             | How it works                                   |
-| -------------------- | ---------------------------------------------- |
-| Onboarding new users | Developer pays all gas from pre-funded credits |
-| Demo environments    | Users need zero token balance to transact      |
+Without credits, transactions fail. Turn the mode off with `starkfi config set-gasfree off`.
 
-### Gasless (User Pays in ERC-20)
+## What it costs
 
-Users pay gas in an ERC-20 token (ETH, USDC, USDT, DAI) instead of the default STRK. The Paymaster handles the token-to-gas conversion automatically.
+The paymaster sets the fee when StarkFi submits the transaction. The first transaction of a new account also deploys its contract, for one fee. `estimatedFee` in a simulation is the network's own estimate in STRK, so what you pay can differ.
 
-```bash
-starkfi config set-gas-token USDC
-```
+The paymaster takes more than the final fee at first and refunds the rest in the same transaction. An account that is almost empty may therefore fail with `INSUFFICIENT_BALANCE`, although the estimate would fit. When you spend `max` of the token that pays fees, StarkFi keeps back about one dollar's worth.
 
-Under the hood, the SDK uses the v3 discriminated FeeMode union `{ type: "paymaster", gasToken: <tokenAddress> }` to inject the gas token configuration.
+The confirmed result shows the real balance changes, and in `fee` what the paymaster kept after its refund.
 
-| Best for                 | How it works                        |
-| ------------------------ | ----------------------------------- |
-| Users without STRK       | Pay gas in tokens they already hold |
-| Stablecoin-heavy wallets | Use USDC/USDT/DAI for gas           |
+Fees do not count towards your spending limits.
 
-> **Note:** Setting a gas token clears gasfree mode, and vice versa. Use `starkfi config list` to verify your current mode.
+## What is checked
 
-## Paymaster URLs
+You sign a message that contains your calls and, in gasless mode, a payment to the paymaster. StarkFi writes this message itself. From the paymaster's answer it takes only the sender, the nonce, the fee and the time in which the message is valid. If the paymaster's message is not the same, or your account has used the nonce before, StarkFi signs nothing.
 
-| Network | URL                                  |
-| ------- | ------------------------------------ |
+- The fee may be at most ten times the network's own estimate, and never more than about 20 dollars. The paymaster usually asks for three to five times the estimate and refunds what is left.
+- The signature is valid for 10 minutes. After that nobody can use it any more.
+
+StarkFi does not take the paymaster's word that a transaction is done, either: it asks your account whether it has executed the message you signed. If not, it reports `TX_PENDING`.
+
+Within these bounds you trust AVNU to charge a fair fee. You also trust it when it says that a transaction was refused or reverted: a dishonest paymaster could still execute the message within the 10 minutes. To avoid that trust, pay directly.
+
+If the paymaster gives no clear answer to a submission, StarkFi reports `TX_PENDING` and does not send again. The transaction can still go through until the 10 minutes are over.
+
+## Endpoints
+
+| Network | Paymaster |
+| --- | --- |
 | Mainnet | `https://starknet.paymaster.avnu.fi` |
-| Sepolia | `https://sepolia.paymaster.avnu.fi`  |
+| Sepolia | `https://sepolia.paymaster.avnu.fi` |
 
-StarkFi selects the correct URL automatically based on the configured network.
+With an auth server, requests go through that server.
 
-## API Key (Optional)
+## Limits
 
-If you have an AVNU Paymaster API key for authenticated access, set it as an environment variable:
+- The account contract has to support calls from outside ([SNIP-9](https://github.com/starknet-foundation/SNIPs/blob/main/SNIPS/snip-9.md)). Accounts that StarkFi creates do. For an imported account that does not, pay directly.
+- If the paymaster is down, transactions fail in the first and third mode. Direct mode still works.
 
-```bash
-export AVNU_PAYMASTER_API_KEY=your-api-key-here
-```
+## See also
 
-StarkFi automatically includes this key in all paymaster requests when set.
-
-## Supported Gas Tokens
-
-| Token    | Address (Mainnet)                 |
-| -------- | --------------------------------- |
-| **ETH**  | `0x049d36570d...004dc7`           |
-| **STRK** | `0x04718f5a0f...7c938d` (default) |
-| **USDC** | `0x033068f653...3b35fb`           |
-| **USDT** | `0x068f5c6a61...09c0fb8`          |
-| **DAI**  | `0x05574eb6b8...ddf4ad`           |
-
-## How StarkFi Uses the Paymaster
-
-| StarkFi Command                    | Paymaster Role                                        |
-| ---------------------------------- | ----------------------------------------------------- |
-| `trade`, `send`, `batch`           | Pays gas in configured token or via developer credits |
-| `stake`, `unstake`, `rewards`      | Same gas abstraction for staking operations           |
-| `lend-supply`, `lend-borrow`, etc. | Same gas abstraction for lending operations           |
-| `deploy`                           | Wallet deployment can also be gas-abstracted          |
-| `config set-gasfree on/off`        | Toggle developer-sponsored mode                       |
-| `config set-gas-token <token>`     | Switch gas payment token                              |
-| `config list`                      | View current fee mode and gas token                   |
-
----
-
-## See Also
-
-- **[Configuration](/docs/configuration)** — Gas abstraction setup guide
-- **[Config Commands](/docs/cli/config)** — Full CLI config reference
-- **[Security Architecture](/docs/architecture/security)** — Transaction security model
+- [Configuration](/docs/configuration)
+- [`config set-gas-token`](/docs/cli/reference#config-set-gas-token) and [`config set-gasfree`](/docs/cli/reference#config-set-gasfree)
+- [AVNU paymaster documentation](https://docs.avnu.fi/docs/paymaster)

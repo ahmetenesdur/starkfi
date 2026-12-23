@@ -1,169 +1,150 @@
 ---
-title: DCA Commands
-description: Dollar-Cost Averaging — create, preview, list, and cancel recurring buy orders
+title: Recurring buys
+description: Sell a fixed amount of a token at regular intervals, through AVNU or Ekubo
 ---
 
-> **Prerequisite:** All DCA commands require an active authenticated session. Run `starkfi auth login` first.
+A recurring buy splits a purchase over time. You sell the same amount every hour, day or week, whatever the price is. This is also called dollar-cost averaging (DCA). It spreads the risk of buying at a bad moment, but it does not protect you when a price keeps falling.
 
-## Typical Flow
+The provider runs the order on Starknet. Your computer can be off.
 
-```
-1. starkfi dca-preview 10 USDC ETH     →  Preview one cycle
-2. starkfi dca-create 1000 USDC ETH \
-     --per-cycle 10 --frequency P1D    →  Create daily DCA order
-3. starkfi dca-list --status ACTIVE    →  Monitor active orders
-4. starkfi dca-cancel <order_id_or_address> → Cancel when done
-```
+## Choose a provider
 
----
+| | AVNU (default) | Ekubo |
+| --- | --- | --- |
+| How it buys | One purchase per cycle | Continuously, until the end |
+| Your tokens until then | Stay in your wallet | Are taken when you create the order |
+| What you bought | Arrives after each purchase | Stays in the order until you collect it |
+| Interval | 1 hour to 30 days | Any |
+| Cycles | 2 to 1000 | Any |
+| Pairs | Most pairs with a route | Only pairs with a suitable pool |
+| Fee | Included in the price | Fee of the pool, shown before you create the order |
 
-## dca-preview
+## Preview one cycle
 
-Previews a single DCA cycle — estimates the swap output for one execution without creating an order.
-
-```bash
-starkfi dca-preview <amount> <sell> <buy> [flags]
-```
-
-**Arguments:**
-
-| Argument | Description            |
-| -------- | ---------------------- |
-| `amount` | Amount to sell per cycle |
-| `sell`   | Token to sell (e.g. `USDC`) |
-| `buy`    | Token to buy (e.g. `ETH`)  |
-
-**Flags:**
-
-| Flag                    | Default | Description                      |
-| ----------------------- | ------- | -------------------------------- |
-| `--provider <name>`     | `avnu`  | DCA provider: `avnu` or `ekubo`  |
-| `--json`                | `false` | Output raw JSON                  |
-
-**Examples:**
+A preview needs no wallet:
 
 ```bash
 starkfi dca-preview 10 USDC ETH
-starkfi dca-preview 50 USDC STRK --provider ekubo
-starkfi dca-preview 100 DAI ETH --json
 ```
 
-> **Tip:** Always preview before creating a DCA order so you can review the expected output per cycle.
+```text
+  Provider               avnu
+  Sell amount per cycle  10 USDC
+  Expected output        0.006539253518134497 ETH
+  Price impact           -0.17%
+```
 
----
+Later purchases happen at the price of their time.
 
-## dca-create
-
-Creates a recurring DCA order that automatically swaps a fixed amount at regular intervals.
+With `--provider ekubo` the preview uses the one pool the order would sell to, and shows its fee:
 
 ```bash
-starkfi dca-create <amount> <sell> <buy> --per-cycle <n> [flags]
+starkfi dca-preview 100 STRK ETH --provider ekubo
 ```
 
-**Arguments:**
+```text
+  Provider               ekubo
+  Sell amount per cycle  100 STRK
+  Expected output        0.003588432272011026 ETH
+  Price impact           0.53%
+  Pool fee               0.05%, included above
+```
 
-| Argument | Description                        |
-| -------- | ---------------------------------- |
-| `amount` | Total amount to sell across all cycles |
-| `sell`   | Token to sell (e.g. `USDC`)         |
-| `buy`    | Token to buy (e.g. `ETH`)           |
+The preview sells the cycle at once. A real order sells it bit by bit, so a large cycle can lose less than the preview says.
 
-**Flags:**
+## Create an order
 
-| Flag                    | Default | Description                                          |
-| ----------------------- | ------- | ---------------------------------------------------- |
-| `--per-cycle <amount>`  | —       | Amount sold per cycle (**required**)                 |
-| `--frequency <duration>`| `P1D`   | ISO 8601 duration (e.g. `PT12H`, `P1D`, `P1W`)      |
-| `--provider <name>`     | `avnu`  | DCA provider: `avnu` or `ekubo`                      |
-| `--simulate`            | `false` | Estimate fees without executing                      |
-| `--json`                | `false` | Output raw JSON                                      |
-
-**Examples:**
+Sell 100 USDC for ETH, 10 USDC a day:
 
 ```bash
-starkfi dca-create 1000 USDC ETH --per-cycle 10 --frequency P1D       # Daily: 10 USDC/day for 100 days
-starkfi dca-create 500 USDC STRK --per-cycle 50 --frequency P1W       # Weekly: 50 USDC/week for 10 weeks
-starkfi dca-create 100 DAI ETH --per-cycle 10 --simulate              # Preview fees first
+starkfi dca-create 100 USDC ETH --per-cycle 10 --simulate
+starkfi dca-create 100 USDC ETH --per-cycle 10
 ```
 
-> **Frequency Examples:**
->
-> - `PT12H` — every 12 hours
-> - `P1D` — daily (default)
-> - `P1W` — weekly
-> - `P1M` — monthly
+```text
+✔ Simulation passed; nothing was sent
+  Provider              avnu
+  Sell amount           100 USDC
+  Buy token             ETH
+  Amount per cycle      10 USDC
+  Price impact percent  -0.12
+  Frequency             P1D
+  Cycles                10
+  Expected end          2027-01-02T00:36:22.401Z
+  ...
+  Note                  The USDC stays in your wallet. AVNU takes 10 USDC for each purchase, so keep the balance until the order ends.
+```
 
----
+`--frequency` takes a duration: `PT1H` is hourly, `P1D` daily (the default), `P1W` weekly. Months are not possible, because they differ in length; use `P30D`.
 
-## dca-list
+The total has to be a multiple of the amount per cycle:
 
-Lists your DCA orders with optional filtering by status and provider.
+```text
+✖ 105 USDC cannot be split into cycles of 10 USDC. Use a total of 100 or 110, or another amount per cycle.
+```
+
+Before it creates the order, StarkFi prices one cycle and compares it with the market. It refuses an order whose cycles lose 15% of their value or more:
+
+```text
+✖ Swapping 10000 STRK to ETH in one cycle would lose 52.62% of its value; the limit is 15%. Use a smaller amount per cycle or another provider. To accept the loss, the user can run the command in a terminal with a higher --max-price-impact.
+```
+
+To accept a higher loss, use `--max-price-impact`. If a USD price is missing, StarkFi cannot tell the loss and refuses the order too, unless you add `--max-price-impact 100`. Later cycles are not checked: they happen at the price of their time.
+
+With AVNU you approve the full amount when you create the order, and AVNU takes a part of it for each purchase. Your [spending limits](/docs/cli/limits) count the full amount at that moment.
+
+With `--provider ekubo`, the full amount leaves your wallet right away:
+
+```text
+  Balance changes    -1000 STRK
+  ...
+  Note               Ekubo takes the full amount now and sells it evenly until the end, not in separate purchases. The ETH it buys stays in the order until you collect it by cancelling the order (dca-cancel), which also returns what is unsold.
+```
+
+## Follow your orders
 
 ```bash
-starkfi dca-list [flags]
+starkfi dca-list
 ```
 
-**Flags:**
+```text
+  ID             Sold        Of         Bought          Cycles  Ends        Status
+  ─────────────  ──────────  ─────────  ──────────────  ──────  ──────────  ──────
+  8c0d0035-da51  499.999999  2000 STRK  26.157638 USDC  6/24    2026-12-23  ACTIVE
+  22a19514-8ca1  499.999999  500 STRK   17.077559 USDC  24/24   2026-12-05  CLOSED
+```
 
-| Flag                | Default | Description                                    |
-| ------------------- | ------- | ---------------------------------------------- |
-| `--status <status>` | —       | Filter: `ACTIVE`, `CLOSED`, or `INDEXING`       |
-| `--provider <name>` | —       | Filter by provider: `avnu` or `ekubo`           |
-| `--page <number>`   | `0`     | Page number for pagination                      |
-| `--json`            | `false` | Output raw JSON                                 |
+A new order can take a minute to appear. **`ENDED` means that an Ekubo order is over, but the tokens it bought are still in it.** Collect them with `dca-cancel`.
 
-**Examples:**
+Ekubo orders have no cycles. The `Cycles` column shows the fee of their pool instead, such as `ekubo 0.3%`.
+
+## Cancel an order, or collect from Ekubo
 
 ```bash
-starkfi dca-list                          # All orders
-starkfi dca-list --status ACTIVE          # Active orders only
-starkfi dca-list --provider ekubo --json  # Ekubo orders as JSON
+starkfi dca-cancel 8c0d0035-da51 --simulate
+starkfi dca-cancel 8c0d0035-da51
 ```
 
----
-
-## dca-cancel
-
-Cancels an active DCA order using its ID (UUID) or its on-chain contract address (`0x...`).
-
-```bash
-starkfi dca-cancel <order_id_or_address> [flags]
+```text
+✔ Simulation passed; nothing was sent
+  Provider           avnu
+  Order ID           8c0d0035-da51-4c92-9700-72bf0c5bdaed
+  Sold               499.999999999999999998 STRK
+  Bought             26.157638 USDC
+  Unsold             1500.000000000000000002 STRK
+  ...
+  Note               Nothing is paid out: the unsold STRK never left your wallet, and the USDC arrived with each purchase.
 ```
 
-**Arguments:**
+At Ekubo, cancelling pays out what the order has bought and what is unsold. It is also how you collect a finished order.
 
-| Argument  | Description                 |
-| --------- | --------------------------- |
-| `order_id_or_address` | DCA order UUID from `dca-list` or on-chain contract address (`0x...`) |
+## What can go wrong
 
-**Flags:**
+- **You spend the tokens an AVNU order needs.** They stay in your wallet, so nothing stops you. AVNU then cannot take them for the next purchase.
+- **Ekubo has no pool for the pair.** StarkFi says so. Use AVNU.
+- **Ekubo's pools for the pair are too expensive.** StarkFi refuses fees above 1%. Use AVNU.
+- **AVNU names a contract that is not your order.** Before StarkFi cancels, it checks the order's contract on Starknet. If the contract is not an AVNU order of your account, it refuses. The order may still be buying, so cancel it in [AVNU's app](https://app.avnu.fi).
+- **Small cycles.** Each purchase pays trading costs. Preview the amount per cycle, not only the total.
+- **Large cycles.** They move the price in small pools. Use a smaller amount per cycle, or AVNU.
 
-| Flag                | Default | Description                        |
-| ------------------- | ------- | ---------------------------------- |
-| `--provider <name>` | —       | DCA provider: `avnu` or `ekubo`    |
-| `--json`            | `false` | Output raw JSON                    |
-
-**Examples:**
-
-```bash
-starkfi dca-cancel 1fd90ab7-34bf-42b8-afa0-011daf6f15ba  # Using UUID
-starkfi dca-cancel 0x123...                              # Using address
-starkfi dca-cancel 0x123... --provider ekubo
-```
-
----
-
-## Providers
-
-DCA uses third-party providers to execute recurring orders on-chain:
-
-| Provider | Description                                             |
-| -------- | ------------------------------------------------------- |
-| `avnu`   | AVNU DCA — default provider, wide token coverage        |
-| `ekubo`  | Ekubo DCA — concentrated liquidity-based execution      |
-
-Use `--provider` on any DCA command to select a specific provider. Defaults to `avnu`.
-
----
-
-> **MCP equivalent:** [DCA Tools](/docs/mcp/tools-dca) — `dca_preview`, `dca_create`, `dca_list`, `dca_cancel`
+Options: [`dca-preview`](/docs/cli/reference#dca-preview), [`dca-create`](/docs/cli/reference#dca-create), [`dca-list`](/docs/cli/reference#dca-list), [`dca-cancel`](/docs/cli/reference#dca-cancel). For agents: [recurring buy tools](/docs/mcp/tools-dca).

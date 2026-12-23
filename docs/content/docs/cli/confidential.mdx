@@ -1,204 +1,116 @@
 ---
-title: Confidential Commands
-description: Privacy-preserving transfers via Tongo Cash — fund, transfer, withdraw, ragequit, rollover
+title: Confidential transfers
+description: Send tokens through Tongo without revealing the amount
 ---
 
-> **Prerequisite:** All confidential commands require an active authenticated session and Tongo credentials. Run `starkfi auth login` first, then `starkfi conf-setup`.
+[Tongo](https://docs.tongo.cash) keeps balances and transfer amounts encrypted on Starknet. You move public tokens into a confidential balance, send from it, and turn it back into public tokens when you need them.
 
-> **Known issue in v0.7.2 and earlier:** the published package shipped a stub instead of the Tongo SDK, so every confidential command except `conf-setup` fails with a `TypeError: … is not a constructor`. Fixed in v0.8.0.
+## What stays private
 
-## Typical Flow
+| Step | Amount | Who can see it |
+| --- | --- | --- |
+| Fund | Public | Everyone |
+| Transfer | Encrypted | You, the recipient and the contract's auditor |
+| Withdraw | Public, with the receiving address | Everyone |
 
-```
-1. starkfi conf-setup --key <KEY> --contract <ADDR>  →  One-time credential setup
-2. starkfi conf-balance                              →  Check state
-3. starkfi conf-fund 100 --token USDC                →  Fund from public balance
-4. starkfi conf-transfer 50 --recipient-x … --recipient-y …  →  Private transfer
-5. starkfi conf-rollover                             →  Activate received balance
-6. starkfi conf-withdraw 25                          →  Withdraw to public
-7. starkfi conf-ragequit                             →  Emergency full exit
-```
+- **It hides amounts, not that you use it.** Everyone can see that a transfer took place, and which accounts were involved.
+- **There is an auditor.** Tongo's version 1 contracts on mainnet have an auditor who can decrypt balances and transfers. `conf-setup` tells you whether yours has one.
+- **Amounts can be guessed.** If you fund 137 USDC and someone withdraws 137 USDC soon after, the connection is easy to see.
 
----
+## Set up a key
 
-## conf-setup
-
-Configures Tongo Cash credentials. The private key is stored locally at `~/.local/share/starkfi/confidential.json` with strict `0o600` permissions and is **never sent to the network**. Must be called before any other confidential command.
-
-> **How to get a Tongo Key?**
-> You can generate or export your confidential Tongo private key through the [Tongo Cash](https://tongo.cash/) or refer to the [Tongo Documentation](https://docs.tongo.cash/protocol/contracts.html) for more details. Keep this key completely separate from your Starknet wallet key; treat it as sensitive data.
+Confidential transfers use a key of their own, separate from your wallet's:
 
 ```bash
-starkfi conf-setup --key <tongo_key> --contract <contract_address>
+starkfi conf-setup --generate
 ```
 
-**Flags:**
+```text
+  Tongo key created
 
-| Flag                   | Required | Description                                |
-| ---------------------- | -------- | ------------------------------------------ |
-| `--key <key>`          | **Yes**  | Tongo private key (kept locally)           |
-| `--contract <address>` | **Yes**  | Tongo contract address on Starknet (`0x…`) |
+  Address   bTxj...njT2
+  Token     USDC
+  Contract  0x026f...8d3a
+  Key file  ~/Library/Application Support/starkfi-nodejs/confidential.json
 
----
+  Back up the key file and remember its password. Nobody can restore them.
+  Others send confidential transfers to the address above.
+  The contract has an auditor, who can decrypt balances and transfers.
+```
 
-## conf-balance
+**Whoever loses this key loses the confidential balance.** Your wallet's key cannot restore it. Back up the file and the password.
 
-Returns the confidential account state: active balance, pending balance, nonce, and Tongo address.
+- If you have a Tongo key already, run `starkfi conf-setup` without `--generate` and enter it. It is not shown, and it is not accepted as an argument.
+- Each Tongo contract holds one token. The default is USDC; `--contract` selects [another one](https://docs.tongo.cash/protocol/contracts.html) of version 1.
+- StarkFi does not replace a stored key with a different one. Move the old file to a safe place first.
+- Versions up to 0.8.0 stored the key without encryption. The other commands refuse such a file; `starkfi conf-setup` encrypts it and keeps the key.
+
+## Send a confidential transfer
+
+```bash
+starkfi conf-fund 10 --simulate
+starkfi conf-fund 10
+```
+
+```text
+✔ Simulation passed; nothing was sent
+  Amount                10 USDC
+  Confidential address  bTxj...njT2
+  ...
+  Balance changes       -10 USDC
+  Estimated fee         0.219170111396028 STRK
+  Estimated fee USD     $0.01
+```
+
+Then send to the recipient's Tongo address. That is not their Starknet address; they find it with `starkfi conf-balance`, and have to use the same Tongo contract:
+
+```bash
+starkfi conf-transfer 5 --recipient ttow72yFrUNWPjLtiaMCdsWHmxxJdEaS5uziZBUxTqju
+```
+
+**Compare the whole address.** A Tongo address has no checksum, so an address with a typo can still be valid. The transfer cannot be undone.
+
+## Receive
 
 ```bash
 starkfi conf-balance
-starkfi conf-balance --json
 ```
 
-**Flags:**
+```text
+  Confidential balance
 
-| Flag     | Default | Description     |
-| -------- | ------- | --------------- |
-| `--json` | `false` | Output raw JSON |
-
----
-
-## conf-fund
-
-Funds the confidential account by converting public ERC-20 tokens into private confidential balance.
-
-```bash
-starkfi conf-fund <amount> [flags]
+  Address  bTxj...njT2
+  Balance  0 USDC
+  Pending  0 USDC
 ```
 
-**Arguments:**
-
-| Argument | Description    |
-| -------- | -------------- |
-| `amount` | Amount to fund |
-
-**Flags:**
-
-| Flag               | Default | Description                     |
-| ------------------ | ------- | ------------------------------- |
-| `--token <symbol>` | `USDC`  | Token symbol                    |
-| `--simulate`       | `false` | Estimate fees without executing |
-| `--json`           | `false` | Output raw JSON                 |
-
-**Examples:**
-
-```bash
-starkfi conf-fund 100
-starkfi conf-fund 50 --token USDC --simulate
-```
-
----
-
-## conf-transfer
-
-Sends tokens confidentially to another Tongo account. ZK proofs are generated locally and submitted on-chain. Recipient is identified by their elliptic curve public key coordinates (x, y), **not** a Starknet address.
-
-```bash
-starkfi conf-transfer <amount> --recipient-x <x> --recipient-y <y> [flags]
-```
-
-**Arguments:**
-
-| Argument | Description        |
-| -------- | ------------------ |
-| `amount` | Amount to transfer |
-
-**Flags:**
-
-| Flag                | Required | Default | Description                       |
-| ------------------- | -------- | ------- | --------------------------------- |
-| `--recipient-x <x>` | **Yes**  | —       | Recipient public key X coordinate |
-| `--recipient-y <y>` | **Yes**  | —       | Recipient public key Y coordinate |
-| `--token <symbol>`  | No       | `USDC`  | Token symbol                      |
-| `--simulate`        | No       | `false` | Estimate fees without executing   |
-| `--json`            | No       | `false` | Output raw JSON                   |
-
-**Examples:**
-
-```bash
-starkfi conf-transfer 50 --recipient-x 0xABC --recipient-y 0xDEF
-starkfi conf-transfer 25 --recipient-x 0xABC --recipient-y 0xDEF --simulate
-```
-
----
-
-## conf-withdraw
-
-Withdraws from confidential account to a public Starknet address. Converts private balance back to public ERC-20 tokens.
-
-```bash
-starkfi conf-withdraw <amount> [flags]
-```
-
-**Arguments:**
-
-| Argument | Description        |
-| -------- | ------------------ |
-| `amount` | Amount to withdraw |
-
-**Flags:**
-
-| Flag               | Default    | Description                     |
-| ------------------ | ---------- | ------------------------------- |
-| `--to <address>`   | Own wallet | Recipient Starknet address      |
-| `--token <symbol>` | `USDC`     | Token symbol                    |
-| `--simulate`       | `false`    | Estimate fees without executing |
-| `--json`           | `false`    | Output raw JSON                 |
-
-**Examples:**
-
-```bash
-starkfi conf-withdraw 100
-starkfi conf-withdraw 50 --to 0x1234… --simulate
-```
-
----
-
-## conf-ragequit
-
-Emergency exit — withdraws the **entire** confidential balance to a public address. Use only when you need to exit immediately.
-
-```bash
-starkfi conf-ragequit [flags]
-```
-
-**Flags:**
-
-| Flag             | Default    | Description                |
-| ---------------- | ---------- | -------------------------- |
-| `--to <address>` | Own wallet | Recipient Starknet address |
-| `--json`         | `false`    | Output raw JSON            |
-
-**Examples:**
-
-```bash
-starkfi conf-ragequit
-starkfi conf-ragequit --to 0x1234…
-```
-
----
-
-## conf-rollover
-
-Activates pending confidential balance. When you receive a confidential transfer, it starts as **pending** and must be rolled over before it becomes spendable.
+What you receive is `Pending` first. Make it spendable with one transaction:
 
 ```bash
 starkfi conf-rollover
-starkfi conf-rollover --json
 ```
 
----
+## Get your tokens back
 
-## Key Concepts
+```bash
+starkfi conf-withdraw 5
+starkfi conf-ragequit
+```
 
-| Concept             | Description                                                         |
-| ------------------- | ------------------------------------------------------------------- |
-| **Active balance**  | Spendable confidential tokens                                       |
-| **Pending balance** | Received transfers waiting for rollover                             |
-| **Ragequit**        | Emergency full withdrawal to a public address                       |
-| **Rollover**        | Converts pending → active balance                                   |
-| **Recipient**       | Identified by elliptic curve point `(x, y)`, not a Starknet address |
+`conf-withdraw` pays an amount to your account, or to another one with `--to`. `conf-ragequit` withdraws the whole spendable balance. A pending balance is not included: roll it over first.
 
----
+## What can go wrong
 
-> **MCP equivalent:** [Confidential Tools](/docs/mcp/tools-confidential) — `confidential_setup`, `confidential_fund`, `confidential_transfer`, `confidential_withdraw`, `confidential_ragequit`, `confidential_rollover`
+**The amount does not fit.** Amounts go in steps, which depend on the contract:
+
+```text
+✖ 0.001 USDC is not possible: confidential amounts go in steps of 0.01 USDC. Use 0.01.
+```
+
+**The key is locked.** Scripts and MCP servers cannot type the password. Set `STARKFI_KEYSTORE_PASSWORD`, the same variable as for the wallet, so use the same password for both.
+
+**The recipient is not allowed.** If you use [allowed recipients](/docs/cli/limits#allowed-recipients), add the Tongo address to the list.
+
+Do not give the key to anyone, an AI assistant included. No MCP tool asks for it or shows it.
+
+Options: [`conf-setup`](/docs/cli/reference#conf-setup), [`conf-fund`](/docs/cli/reference#conf-fund), [`conf-transfer`](/docs/cli/reference#conf-transfer), [`conf-withdraw`](/docs/cli/reference#conf-withdraw). For agents: [confidential tools](/docs/mcp/tools-confidential).

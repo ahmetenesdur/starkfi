@@ -1,322 +1,199 @@
 ---
-title: Lending Commands
-description: Supply, borrow, repay, and manage Vesu V2 lending positions
+title: Lending
+description: Earn interest or borrow on Vesu, and keep a loan from being liquidated
 ---
 
-> **Prerequisite:** All lending commands require an active authenticated session. Run `starkfi auth login` first.
+[Vesu](https://vesu.xyz) has lending pools. You can supply tokens to a pool and earn interest from the borrowers. You can also deposit tokens as collateral and borrow others against them.
 
-## Typical Flows
+Supplying and borrowing are separate positions. Supplied tokens do not secure a loan, and collateral is not part of what you supplied.
 
-### Earn Yield (Supply)
-
-```
-1. starkfi lend-pools prime   →  Check pools and APY rates
-2. starkfi lend-supply 100 -p Prime -t USDC  →  Supply tokens
-3. starkfi lend-status  →  Verify position (auto-scans all pools)
-```
-
-### Leverage (Borrow)
-
-```
-1. starkfi lend-pools  →  Find pools and supported pairs
-2. starkfi lend-borrow -p Prime ...  →  Deposit collateral + borrow
-3. starkfi lend-status  →  Overview of all positions
-3b. starkfi lend-status -p Prime --collateral-token ETH --borrow-token USDC  →  Detailed Health Factor
-4. starkfi lend-repay 500 -p Prime -t USDC ...  →  Repay when ready
-5. starkfi lend-close -p Prime ...  →  Or close everything atomically
-```
-
----
-
-## lend-pools
-
-Lists all available Vesu V2 lending pools.
-
-```bash
-starkfi lend-pools [name]
-starkfi lend-pools --json
-```
-
-Shows pool name, protocol version, available assets (with APY/APR), and pair count. Optionally filter by name (partial match — shows detailed asset info).
-
-**Examples:**
+## Find a pool
 
 ```bash
 starkfi lend-pools
 starkfi lend-pools prime
-starkfi lend-pools re7 --json
 ```
 
----
+```text
+  Prime
+  0x0451...c3b5
 
-## lend-supply
-
-Supplies assets into a lending pool to earn yield.
-
-```bash
-starkfi lend-supply <amount> -p <pool> -t <token>
+  Token   Supply APY  Borrow APR       Lent out
+  ──────  ──────────  ───────────────  ────────
+  USDC    3.27%       4.07%            80.41%
+  xSTRK   0%          collateral only  0%
+  ETH     0.01%       0.21%            3.76%
+  USDT    13.3%       14.03%           94.83%
+  STRK    4%          5.31%            75.47%
+  ...
 ```
 
-**Flags:**
+Rates change with demand. Pools differ in the tokens they accept, in their rules and in who manages them, so look at a pool before you use it.
 
-| Flag                   | Description                                   |
-| ---------------------- | --------------------------------------------- |
-| `-p, --pool <name>`    | Pool name (e.g., `Prime`) or contract address |
-| `-t, --token <symbol>` | Token symbol to supply (e.g., `USDC`, `ETH`)  |
-| `--simulate`           | Estimate fees without executing               |
-| `--json`               | Output raw JSON                               |
+The list has the pools that Vesu's team has verified, and StarkFi puts funds only into these. Anyone can create a pool, name it like a known one and take what others supply to it. Leaving works everywhere: name any other pool by its address to withdraw, repay or close a loan.
 
-**Examples:**
+`Lent out` matters for getting your money back: a pool can only pay out what is not lent out.
+
+## Earn interest
 
 ```bash
+starkfi lend-supply 100 -p Prime -t USDC --simulate
 starkfi lend-supply 100 -p Prime -t USDC
-starkfi lend-supply 0.5 -p "Genesis: Re7 Labs" -t ETH --simulate
-```
-
-> **Note:** There is no minimum amount for supply operations.
-
----
-
-## lend-withdraw
-
-Withdraws supplied assets from a pool.
-
-```bash
-starkfi lend-withdraw <amount> -p <pool> -t <token>
-```
-
-**Flags:**
-
-| Flag                   | Description                     |
-| ---------------------- | ------------------------------- |
-| `-p, --pool <name>`    | Pool name or contract address   |
-| `-t, --token <symbol>` | Token symbol to withdraw        |
-| `--simulate`           | Estimate fees without executing |
-| `--json`               | Output raw JSON                 |
-
-**Example:**
-
-```bash
-starkfi lend-withdraw 50 -p Prime -t USDC
-```
-
----
-
-## lend-borrow
-
-Borrows assets against your collateral. Atomically deposits collateral and borrows the debt asset in a single transaction.
-
-```bash
-starkfi lend-borrow -p <pool> --collateral-amount <n> --collateral-token <symbol> --borrow-amount <n> --borrow-token <symbol>
-```
-
-**Flags:**
-
-| Flag                          | Description                                        |
-| ----------------------------- | -------------------------------------------------- |
-| `-p, --pool <name>`           | Pool name or contract address                      |
-| `--collateral-amount <n>`     | Amount of collateral to deposit                    |
-| `--collateral-token <symbol>` | Collateral token symbol (e.g., `ETH`, `STRK`)      |
-| `--borrow-amount <n>`         | Amount to borrow                                   |
-| `--borrow-token <symbol>`     | Token to borrow (e.g., `USDC`, `USDT`)             |
-| `--use-supplied`              | Use previously supplied earn positions as collateral |
-| `--simulate`                  | Estimate fees without executing                    |
-| `--json`                      | Output raw JSON                                    |
-
-**Example:**
-
-```bash
-starkfi lend-borrow -p Prime --collateral-amount 0.5 --collateral-token ETH --borrow-amount 500 --borrow-token USDC
-```
-
-> **Important:** Monitor your Health Factor after borrowing with `lend-status`.
-
----
-
-## lend-repay
-
-Repays borrowed debt.
-
-```bash
-starkfi lend-repay <amount> -p <pool> -t <token> --collateral-token <symbol>
-```
-
-**Flags:**
-
-| Flag                          | Description                                    |
-| ----------------------------- | ---------------------------------------------- |
-| `-p, --pool <name>`           | Pool name or contract address                  |
-| `-t, --token <symbol>`        | Token to repay (e.g., `USDC`)                  |
-| `--collateral-token <symbol>` | Collateral token of the position (e.g., `ETH`) |
-| `--simulate`                  | Estimate fees without executing                |
-| `--json`                      | Output raw JSON                                |
-
-**Example:**
-
-```bash
-starkfi lend-repay 500 -p Prime -t USDC --collateral-token ETH
-```
-
----
-
-## lend-close
-
-Closes an entire lending position atomically — repays all debt and withdraws all collateral in one transaction.
-
-The amounts come from the position's exact on-chain base units. Interest keeps accruing between the read and execution, so the repayment approval and the requested withdrawal are 1% above the amounts read. Vesu V2 caps a repayment at the outstanding debt and a withdrawal at the position's collateral, and transfers only those amounts, so the extra 1% is never charged; at most that much token allowance to the pool remains afterwards.
-
-> **Known issue in v0.7.2 and earlier:** `lend-close` (and the `close_position` MCP tool) fails with `Invalid unit amount` for any position with debt. Fixed in v0.8.0.
-
-```bash
-starkfi lend-close -p <pool> --collateral-token <symbol> --borrow-token <symbol>
-```
-
-**Flags:**
-
-| Flag                          | Description                           |
-| ----------------------------- | ------------------------------------- |
-| `-p, --pool <name>`           | Pool name or contract address         |
-| `--collateral-token <symbol>` | Collateral token symbol (e.g., `ETH`) |
-| `--borrow-token <symbol>`     | Borrowed token symbol (e.g., `USDC`)  |
-| `--simulate`                  | Estimate fees without executing       |
-| `--json`                      | Output raw JSON                       |
-
-**Example:**
-
-```bash
-starkfi lend-close -p Prime --collateral-token ETH --borrow-token USDC
-```
-
----
-
-## lend-status
-
-Checks your lending positions. Run without arguments to **auto-scan all pools**, or specify a pool for detailed position info.
-
-```bash
-# Auto-scan all pools (no arguments needed)
 starkfi lend-status
-
-# Specific pool + token
-starkfi lend-status -p <pool> --collateral-token <symbol> [--borrow-token <symbol>]
+starkfi lend-withdraw max -p Prime -t USDC
 ```
 
-**Flags:**
+If most of a token is lent out, you may have to wait to withdraw all of it. `lend-withdraw max` then takes out what the pool can pay and says how much stays supplied.
 
-| Flag                          | Description                                             | Required |
-| ----------------------------- | ------------------------------------------------------- | -------- |
-| `-p, --pool <name>`           | Pool name or contract address                           | No       |
-| `--collateral-token <symbol>` | Token supplied to the pool (e.g., `ETH`)                | No*      |
-| `--borrow-token <symbol>`     | Borrow token (required to see debt position + HF)       | No       |
-| `--json`                      | Output raw JSON                                         | No       |
+If a pool name fits several pools, StarkFi lists them. Use the full name in quotation marks, or the address.
 
-> \* Required when `-p` is specified. Omit both `-p` and `--collateral-token` to auto-scan.
+## Borrow
 
-**Examples:**
+A loan needs collateral that is worth more than the debt. LTV (loan to value) is the debt as a share of the collateral's value. Each pair of tokens has a maximum.
+
+The **health factor** tells you how safe a loan is:
+
+```text
+health factor = collateral value × maximum LTV / debt value
+```
+
+**Below 1, anyone can liquidate the loan:** your collateral is sold to repay the debt, and you lose a part of it on top. The health factor falls when the collateral loses value, when the borrowed token gains value, and slowly through interest.
 
 ```bash
-starkfi lend-status                                          # Scan all pools
-starkfi lend-status -p Prime --collateral-token ETH          # Supply position
-starkfi lend-status -p Prime --collateral-token ETH --borrow-token USDC  # With HF
+starkfi lend-borrow -p Prime \
+  --collateral-amount 0.5 --collateral-token ETH \
+  --borrow-amount 300 --borrow-token USDC --simulate
 ```
 
-Shows supplied yield balance, collateral and debt amounts, the pair's max LTV, health factor, and risk level. The health factor is collateral value × max LTV / debt value, so **below 1.0 Vesu can liquidate the position** (see [Health Factor](/docs/integrations/vesu#health-factor)).
+```text
+✔ Simulation passed; nothing was sent
+  Borrowed           300 USDC
+  Collateral added   0.5 ETH
+  Collateral from    wallet
+  Pool               Prime
+  Health factor      1.9897
+  LTV percent        39.21
+  Max LTV percent    78
+  ...
+  Balance changes    -0.5 ETH
+                     +300 USDC
+```
 
-| Risk Level   | Health Factor |
-| ------------ | ------------- |
-| **SAFE**     | > 1.3         |
-| **WARNING**  | 1.1 – 1.3     |
-| **DANGER**   | 1.05 – 1.1    |
-| **CRITICAL** | ≤ 1.05        |
+StarkFi refuses a loan that would start at a health factor of 1 or less, and suggests an amount:
 
----
+```text
+✖ Borrowing 5000 USDC against ETH in Prime would bring the health factor to 0.1193, and Vesu liquidates positions below 1. Add collateral, or borrow at most 459.183196 USDC to stay at 1.3.
+```
 
-## lend-monitor
+The suggested amount is a limit, not a recommendation. The less you borrow, the more the price can move before you have to act.
 
-Monitors lending positions and alerts on low health factors. Run without `--pool` to **scan all pools**, or specify a pool for a single position check.
+- `--collateral-amount 0` borrows more against collateral that is already there. `--borrow-amount 0` only adds collateral.
+- `--use-supplied` takes the collateral out of the tokens you have supplied to the same pool.
+- Pools have a minimum size for loans. StarkFi tells you when yours is below it.
+
+## Watch the loan
 
 ```bash
-# Scan all pools
-starkfi lend-monitor
-
-# Specific position
-starkfi lend-monitor -p <pool> --collateral-token <symbol> --borrow-token <symbol>
+starkfi lend-status
 ```
 
-**Flags:**
+```text
+  Pool   Supplied           Debt              Health  LTV            Risk
+  ─────  ─────────────────  ────────────────  ──────  ─────────────  ────
+  Prime  0.048181 WBTC      1352.335322 USDC  1.32    59.01% of 78%  SAFE
+  Prime  15115.397733 STRK
+```
 
-| Flag                          | Description                                             | Required |
-| ----------------------------- | ------------------------------------------------------- | -------- |
-| `-p, --pool <name>`           | Pool name or contract address                           | No       |
-| `--collateral-token <symbol>` | Collateral token symbol (required with `--pool`)        | No*      |
-| `--borrow-token <symbol>`     | Debt token symbol (required with `--pool`)              | No*      |
-| `--warning-threshold <n>`     | Custom warning threshold (default: `1.3`)               | No       |
-| `--json`                      | Output raw JSON                                         | No       |
+A line without debt is a supplied token.
 
-> \* Required when `-p` is specified.
+| Risk | Health factor |
+| --- | --- |
+| `SAFE` | Above 1.3 |
+| `WARNING` | Above 1.1, up to 1.3 |
+| `DANGER` | Above 1.05, up to 1.1 |
+| `CRITICAL` | 1.05 or less |
 
-**Risk Levels:**
-
-| Risk Level   | Health Factor | Alert          |
-| ------------ | ------------- | -------------- |
-| **SAFE**     | > 1.3         | No             |
-| **WARNING**  | 1.1 – 1.3     | ⚠️ Attention    |
-| **DANGER**   | 1.05 – 1.1    | 🔴 Repay/add   |
-| **CRITICAL** | ≤ 1.05        | 🚨 Liquidation  |
-
-Shows collateral amount, debt amount, the pair's max LTV, health factor (collateral value × max LTV / debt value; below 1.0 the position can be liquidated), risk level, and actionable recommendations for each position.
-
-**Examples:**
+`lend-monitor` checks all loans and says what would help. `--warning-threshold` sets the health factor that needs your attention, 1.3 by default:
 
 ```bash
-starkfi lend-monitor
-starkfi lend-monitor -p Prime --collateral-token ETH --borrow-token USDC
-starkfi lend-monitor --warning-threshold 1.5 --json
+starkfi lend-monitor --warning-threshold 1.5
 ```
 
----
+```text
+  Collateral             0.04818111 WBTC
+  Debt                   1352.335425 USDC
+  Health factor          1.3218
+  Risk level             WARNING
+  Liquidation price USD  35977.9
+  Alert                  Vesu can liquidate this position once its collateral loses 24.3% against its debt.
+  Recommendation         Repay 160.594564 USDC or add 0.00649271 WBTC collateral to reach health factor 1.5
+```
 
-## lend-auto
-
-Automatically adjusts a lending position to improve the health factor. Supports three strategies.
+The command exits with 1 when a loan needs attention, and with another code than 0 when the check itself fails. A cron job can therefore alert on the exit code:
 
 ```bash
-starkfi lend-auto -p <pool> --collateral-token <symbol> --borrow-token <symbol>
+starkfi lend-monitor --address 0x04a3... > /tmp/loans.txt || mail -s "Vesu loan at risk" me < /tmp/loans.txt
 ```
 
-**Flags:**
+StarkFi does not watch your loans in the background, and it does not repay anything by itself. Prices can fall faster than your next check.
 
-| Flag                          | Description                                         | Required |
-| ----------------------------- | --------------------------------------------------- | -------- |
-| `-p, --pool <name>`           | Pool name or contract address                       | Yes      |
-| `--collateral-token <symbol>` | Collateral token symbol                             | Yes      |
-| `--borrow-token <symbol>`     | Debt token symbol                                   | Yes      |
-| `--strategy <type>`           | `repay`, `add-collateral`, or `auto` (default)      | No       |
-| `--target-hf <number>`        | Target health factor (default: `1.3`)               | No       |
-| `--simulate`                  | Preview without executing                           | No       |
+## Make a loan safer
 
-**Strategies:**
-
-| Strategy           | Action                                                |
-| ------------------ | ----------------------------------------------------- |
-| `repay`            | Repay part of the debt to improve HF                  |
-| `add-collateral`   | Add more collateral to improve HF                     |
-| `auto` (default)   | Automatically pick the best option based on balances   |
-
-Shows the action taken, amount, previous and estimated new health factor, and transaction hash.
-
-The amount is sized from the position's own token amounts and USD values (the pool's oracle prices), so it is correct for tokens of any decimals. Health factor here is the same risk-adjusted value as everywhere else: collateral value × the pair's max LTV / debt value, where 1.0 is the liquidation point. Before sending anything, `lend-auto` asks the lending provider for a projected post-action health factor and a preflight simulation. It refuses to execute (and `--simulate` reports an error) if the simulation fails, if no projection is available, or if the projected health factor does not reach `--target-hf` or does not improve on the current one.
-
-**Examples:**
+`lend-auto` uses the least amount that brings the loan to a target health factor:
 
 ```bash
-starkfi lend-auto -p Prime --collateral-token ETH --borrow-token USDC
-starkfi lend-auto -p Prime --collateral-token ETH --borrow-token USDC --strategy repay
-starkfi lend-auto -p Prime --collateral-token ETH --borrow-token USDC --simulate
+starkfi lend-auto -p Prime --collateral-token USDC --borrow-token USDT --simulate
 ```
 
-> **Tip:** Use `lend-monitor` first to identify positions that need rebalancing, then use `lend-auto` to fix them.
+```text
+✔ Simulation passed; nothing was sent
+  Adjustment            repay
+  Amount                8.805364 USDT
+  Pool                  Prime
+  Target health factor  1.3
+  Health factor before  1.1601
+  Health factor         1.3
+  ...
+  Balance changes       -8.805364 USDT
+```
 
----
+It repays if your wallet holds enough of the borrowed token, and adds collateral otherwise. `--strategy` picks one of the two, and `--target-hf` sets the target.
 
-> **MCP equivalent:** [Lending Tools](/docs/mcp/tools-lending) — `list_lending_pools`, `supply_assets`, `borrow_assets`, `repay_debt`, `close_position`, `monitor_lending_position`, `auto_rebalance_lending`
+## Repay and close
+
+```bash
+starkfi lend-repay 50 -p Prime -t USDC --collateral-token ETH
+```
+
+```text
+✔ Simulation passed; nothing was sent
+  Repaid                50 USDC
+  Debt left             85.95467 USDC
+  Health factor before  1.8348
+  Health factor         2.9021
+  ...
+```
+
+`lend-repay max` pays all the debt with its interest, but **the collateral stays in the pool**. To pay the debt and take out the collateral in one transaction, close the loan:
+
+```bash
+starkfi lend-close -p Prime --collateral-token ETH --borrow-token USDC --simulate
+```
+
+```text
+✔ Simulation passed; nothing was sent
+  Repaid             135.954672 USDC
+  Withdrawn          0.208941493928711431 ETH
+  ...
+```
+
+Your wallet has to hold the whole debt. If you repaid the loan earlier, `lend-close` just returns the collateral.
+
+## What can go wrong
+
+- **Liquidation.** Leave a margin, and check the loan regularly.
+- **The pool has nothing left to lend or pay out.** Try a smaller amount, or try again later.
+- **Vesu's prices are out of date.** The pool then refuses changes, and `lend-monitor` reports the loan.
+- **Losses in the pool.** If borrowers cannot be liquidated in time, or a contract has a bug, suppliers can lose money.
+
+Options: [`lend-supply`](/docs/cli/reference#lend-supply), [`lend-borrow`](/docs/cli/reference#lend-borrow), [`lend-repay`](/docs/cli/reference#lend-repay), [`lend-close`](/docs/cli/reference#lend-close), [`lend-monitor`](/docs/cli/reference#lend-monitor), [`lend-auto`](/docs/cli/reference#lend-auto). For agents: [lending tools](/docs/mcp/tools-lending).

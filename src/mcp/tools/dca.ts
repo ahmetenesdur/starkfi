@@ -1,111 +1,136 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { ErrorCode, StarkfiError } from "../../lib/errors.js";
 import {
-	handleCreateDcaOrder,
-	handleListDcaOrders,
-	handleCancelDcaOrder,
-	handlePreviewDcaCycle,
-} from "../handlers/index.js";
-import { withErrorHandling } from "./error-handling.js";
+	prepareDcaCancel,
+	prepareDcaCreate,
+	presentDcaPreview,
+	previewDca,
+} from "../../services/dca/operations.js";
+import { DCA_STATUSES, getDcaOrders, presentDcaOrders } from "../../services/dca/orders.js";
+import { DCA_PROVIDERS } from "../../services/dca/providers.js";
+import { openWallet } from "../../services/wallet/context.js";
+import type { ToolRegistry } from "../registry.js";
+import { addressInput } from "./wallet.js";
 
-export function registerDcaTools(server: McpServer): number {
-	server.registerTool(
+const sellToken = z.string().describe("Token to sell, such as 'STRK'");
+const buyToken = z.string().describe("Token to buy, such as 'USDC'");
+const provider = z.enum(DCA_PROVIDERS).optional();
+
+// Only a person can accept a higher price impact, in a terminal, so it is not an input.
+export function registerDcaTools(tools: ToolRegistry): void {
+	tools.query(
+		"dca",
 		"dca_preview",
 		{
+			title: "Preview a recurring buy",
 			description:
-				"Preview a single DCA cycle to see the expected buy amount and price impact before creating an order. Use this FIRST before dca_create.",
-			inputSchema: z.object({
+				"Quote one cycle of a recurring buy (DCA) at the current price: expected output and price impact, and for ekubo the fee of the pool, which the impact includes. Use it before dca_create. Needs no wallet.",
+			input: {
 				sell_amount_per_cycle: z
 					.string()
-					.describe("Amount to sell per cycle (e.g. '10', '0.5')"),
-				sell_token: z.string().describe("Token to sell (e.g. 'STRK', 'ETH')"),
-				buy_token: z.string().describe("Token to buy (e.g. 'USDC', 'ETH')"),
-				provider: z
-					.enum(["avnu", "ekubo"])
-					.optional()
-					.describe("DCA provider (default: avnu)"),
-			}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+					.describe("Amount to sell per cycle, such as '10'"),
+				sell_token: sellToken,
+				buy_token: buyToken,
+				provider: provider.describe("Default: avnu"),
+			},
 		},
-		withErrorHandling(handlePreviewDcaCycle)
+		async (input) =>
+			presentDcaPreview(
+				await previewDca(await openWallet("public"), {
+					amountPerCycle: input.sell_amount_per_cycle,
+					sellToken: input.sell_token,
+					buyToken: input.buy_token,
+					provider: input.provider,
+				})
+			)
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"dca",
 		"dca_create",
 		{
+			title: "Create a recurring buy",
 			description:
-				"Create a recurring Dollar-Cost Averaging (DCA) order. Periodically swaps a fixed amount of sell_token into buy_token at the specified frequency.",
-			inputSchema: z.object({
+				"Create a recurring buy (DCA): sell a fixed amount of one token for another at regular intervals. " +
+				"avnu buys once per cycle, 2 to 1000 times, every hour (PT1H) to every 30 days (P30D); the tokens stay in the wallet until each purchase and must be kept there. " +
+				"ekubo takes the total now and sells it evenly over cycles x frequency; bought tokens stay in the order until dca_cancel collects them, and only some pairs have a pool for it. " +
+				"Call dca_preview first. An order whose cycles lose 15% of their value or more is refused with PRICE_IMPACT_TOO_HIGH, and one without a known price with PRICE_UNAVAILABLE; only the user can create such an order, in a terminal.",
+			input: {
 				sell_amount: z
 					.string()
-					.describe("Total amount to sell across all cycles (e.g. '100')"),
-				sell_token: z.string().describe("Token to sell (e.g. 'STRK', 'ETH')"),
-				buy_token: z.string().describe("Token to buy (e.g. 'USDC', 'ETH')"),
-				amount_per_cycle: z.string().describe("Amount to sell per cycle (e.g. '10')"),
+					.describe("Total to sell, a multiple of amount_per_cycle, such as '100'"),
+				sell_token: sellToken,
+				buy_token: buyToken,
+				amount_per_cycle: z.string().describe("Amount to sell per cycle, such as '10'"),
 				frequency: z
 					.string()
 					.optional()
 					.describe(
-						"ISO 8601 duration between cycles (default: 'P1D'=daily). Examples: 'PT12H'=12hrs, 'P1W'=weekly"
+						"Time between cycles as an ISO 8601 duration: 'PT1H' (hourly), 'P1D' (daily, the default), 'P1W' (weekly). Months and years are not accepted"
 					),
-				provider: z
-					.enum(["avnu", "ekubo"])
-					.optional()
-					.describe("DCA provider (default: avnu)"),
-				simulate: z
-					.boolean()
-					.optional()
-					.describe("Set true to estimate fees without executing"),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+				provider: provider.describe("Default: avnu"),
+			},
 		},
-		withErrorHandling(handleCreateDcaOrder)
+		(ctx, input) =>
+			prepareDcaCreate(ctx, {
+				sellAmount: input.sell_amount,
+				sellToken: input.sell_token,
+				buyToken: input.buy_token,
+				amountPerCycle: input.amount_per_cycle,
+				frequency: input.frequency,
+				provider: input.provider,
+			})
 	);
 
-	server.registerTool(
+	tools.query(
+		"dca",
 		"dca_list",
 		{
+			title: "List recurring buys",
 			description:
-				"List DCA orders for the current wallet. Optionally filter by status (ACTIVE, CLOSED, INDEXING) and provider.",
-			inputSchema: z.object({
-				status: z
-					.enum(["ACTIVE", "CLOSED", "INDEXING"])
+				"List the recurring buys (DCA orders) of the connected wallet, or of any other account. " +
+				"Status ENDED means an Ekubo order is over and the tokens under 'returnable' wait to be collected with dca_cancel. " +
+				"Orders of providers listed under 'unavailable' could not be read; do not conclude there are none.",
+			input: {
+				status: z.enum(DCA_STATUSES).optional().describe("Default: all orders"),
+				provider: provider.describe("Default: both"),
+				page: z.number().optional().describe("Page, starting at 0"),
+				size: z
+					.number()
 					.optional()
-					.describe("Filter orders by status"),
-				provider: z.enum(["avnu", "ekubo"]).optional().describe("Filter by DCA provider"),
-				page: z.number().optional().describe("Page number (0-based)"),
-				size: z.number().optional().describe("Page size (default: provider default)"),
-			}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+					.describe("Orders per page and provider, 1 to 25. Default: 20"),
+				address: addressInput,
+			},
 		},
-		withErrorHandling(handleListDcaOrders)
+		async ({ address, ...request }) =>
+			presentDcaOrders(await getDcaOrders(await openWallet("account", { address }), request))
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"dca",
 		"dca_cancel",
 		{
+			title: "Cancel a recurring buy",
 			description:
-				"Cancel an active DCA order. Use the order_id (UUID from dca_list) or order_address (on-chain contract address from dca_list). At least one is required.",
-			inputSchema: z.object({
-				order_id: z
-					.string()
-					.optional()
-					.describe("DCA order UUID (the 'id' field from dca_list)"),
+				"Cancel an open recurring buy (DCA order) of the connected wallet. At AVNU the unsold tokens are still in the wallet. At Ekubo this pays out the bought and the unsold tokens, and it is also how the proceeds of an ENDED order are collected.",
+			input: {
+				order_id: z.string().optional().describe("'id' or 'nftId' from dca_list"),
 				order_address: z
 					.string()
 					.optional()
-					.describe(
-						"DCA order on-chain contract address (the 'orderAddress' field from dca_list)"
-					),
-				provider: z
-					.enum(["avnu", "ekubo"])
-					.optional()
-					.describe("DCA provider of the order"),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+					.describe("AVNU only: 'orderAddress' from dca_list, instead of order_id"),
+				provider: provider.describe("Default: told by the ID"),
+			},
 		},
-		withErrorHandling(handleCancelDcaOrder)
+		(ctx, { order_id, order_address, provider: requested }) => {
+			const order = order_id ?? order_address;
+			if (order === undefined || (order_id !== undefined && order_address !== undefined)) {
+				throw new StarkfiError(
+					ErrorCode.INVALID_INPUT,
+					"Pass either order_id or order_address."
+				);
+			}
+			return prepareDcaCancel(ctx, { order, provider: requested });
+		}
 	);
-
-	return 4;
 }

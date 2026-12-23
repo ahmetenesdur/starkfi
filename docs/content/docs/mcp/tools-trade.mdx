@@ -1,114 +1,102 @@
 ---
-title: Trade Tools
-description: get_swap_quote, swap_tokens, get_multi_swap_quote, multi_swap, batch_execute
+title: Trade tools
+description: Swaps, rebalancing and batches.
 ---
 
-> **Prerequisite:** All trade tools require an active authenticated session. Call `get_auth_status` first to verify.
+{/* Generated from the source code by `pnpm docs:generate`. Do not edit. */}
 
-## Recommended Flow
-
-Always follow the **quote → confirm → execute** pattern:
-
-```
-1. get_swap_quote       →  Show quote to user
-2. User confirms        →  Proceed to execute
-3. swap_tokens          →  Execute the swap
-4. get_tx_status        →  Verify confirmation
-```
-
----
+Start the server with `--toolsets trade` to register only this group.
 
 ## get_swap_quote
 
-Get a price quote for a swap without executing. **Always call this before `swap_tokens`** so the user can review the expected output.
+Swap quote. Reads only.
 
-| Param        | Type   | Required | Description                                                    |
-| ------------ | ------ | -------- | -------------------------------------------------------------- |
-| `amount`     | string | Yes      | Amount to swap (e.g., `0.1`, `100`)                            |
-| `from_token` | string | Yes      | Source token symbol (e.g., `ETH`, `USDC`)                      |
-| `to_token`   | string | Yes      | Destination token symbol (e.g., `STRK`, `DAI`)                 |
-| `provider`   | string | No       | `fibrous` (default), `avnu`, `ekubo`, or `auto` (race all)     |
+Show what a swap would return: the expected and the least output, and the price impact, which is the value lost against market prices. Needs no wallet. Call it before swap_tokens and show the user the result.
 
-This is a **read-only** tool — safe to call without user confirmation. Returns expected output amount, estimated gas cost, and route details.
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | string | yes | Amount to sell, such as '0.1'. |
+| `from_token` | string | yes | Token to sell: a symbol such as 'USDC', or an address. |
+| `to_token` | string | yes | Token to buy: a symbol such as 'ETH', or an address. |
+| `provider` | string |  | Where to swap. 'auto' asks all; their network fees differ too, and are not included. Default: auto. One of: `fibrous`, `avnu`, `ekubo`, `auto`. |
+| `slippage` | number |  | Percent the output may fall short of the quote. Default: 1, at most 5. |
 
 ## swap_tokens
 
-Execute a token swap on Starknet using Fibrous DEX aggregation.
+Swap tokens. Sends a transaction, or simulates it with `simulate: true`.
 
-| Param        | Type    | Required | Description                                                    |
-| ------------ | ------- | -------- | -------------------------------------------------------------- |
-| `amount`     | string  | Yes      | Amount to swap (e.g., `0.1`, `100`)                            |
-| `from_token` | string  | Yes      | Source token to sell (e.g., `ETH`, `STRK`)                     |
-| `to_token`   | string  | Yes      | Destination token to buy (e.g., `USDC`, `DAI`)                 |
-| `slippage`   | number  | No       | Slippage tolerance in % (default: `1`)                         |
-| `simulate`   | boolean | No       | Set `true` to estimate fees without executing                  |
-| `provider`   | string  | No       | `fibrous` (default), `avnu`, `ekubo`, or `auto` (race all)     |
+Swap one token for another. Simulate it first. A swap that loses 15% of its value or more is refused with PRICE_IMPACT_TOO_HIGH; only the user can make such a swap, in a terminal.
 
-> **Important:** Always call `get_swap_quote` first and confirm with the user before executing.
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | string | yes | Amount to sell, such as '0.1', or 'max'. |
+| `from_token` | string | yes | Token to sell: a symbol such as 'USDC', or an address. |
+| `to_token` | string | yes | Token to buy: a symbol such as 'ETH', or an address. |
+| `provider` | string |  | Where to swap. 'auto' asks all and takes the best result after network fees. Default: auto. One of: `fibrous`, `avnu`, `ekubo`, `auto`. |
+| `slippage` | number |  | Percent the output may fall short of the quote. Default: 1, at most 5. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
 ## get_multi_swap_quote
 
-Get quotes for 2–3 swap pairs at once using Fibrous batch routing.
+Quotes for several swaps. Reads only.
 
-| Param      | Type   | Required | Description                                                    |
-| ---------- | ------ | -------- | -------------------------------------------------------------- |
-| `swaps`    | array  | Yes      | Array of 2–3 swap objects                                      |
-| `provider` | string | No       | `fibrous` (default), `avnu`, `ekubo`, or `auto` (race all)     |
+Quote 2 or 3 swaps at once, each on its own. Needs no wallet. Call it before multi_swap and show the user the result.
 
-Each swap object: `{ amount, from_token, to_token }`
-
-This is a **read-only** tool — safe to call without user confirmation.
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `swaps` | array | yes | 2 or 3 swaps. Each has `amount`, `from_token`, `to_token`. |
+| `provider` | string |  | Where to swap. 'auto' asks all; their network fees differ too, and are not included. Default: auto. One of: `fibrous`, `avnu`, `ekubo`, `auto`. |
+| `slippage` | number |  | Percent the output may fall short of the quote. Default: 1, at most 5. |
 
 ## multi_swap
 
-Execute 2–3 swaps in a single multicall transaction. **Call `get_multi_swap_quote` first** to preview.
+Several swaps in one transaction. Sends a transaction, or simulates it with `simulate: true`.
 
-| Param      | Type    | Required | Description                                                    |
-| ---------- | ------- | -------- | -------------------------------------------------------------- |
-| `swaps`    | array   | Yes      | Array of 2–3 swap objects                                      |
-| `slippage` | number  | No       | Slippage tolerance in % (default: `1`)                         |
-| `simulate` | boolean | No       | Set `true` to estimate fees without executing                  |
-| `provider` | string  | No       | `fibrous` (default), `avnu`, `ekubo`, or `auto` (race all)     |
+Make 2 or 3 swaps in one transaction: either all of them happen or none. For a single swap use swap_tokens. Simulate it first.
 
-Each swap object: `{ amount, from_token, to_token }`
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `swaps` | array | yes | 2 or 3 swaps. Each has `amount`, `from_token`, `to_token`. |
+| `provider` | string |  | Where to swap. 'auto' asks all and takes the best result after network fees. Default: auto. One of: `fibrous`, `avnu`, `ekubo`, `auto`. |
+| `slippage` | number |  | Percent the output may fall short of the quote. Default: 1, at most 5. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
-> **Note:** Minimum 2, maximum 3 swap pairs per transaction.
+## rebalance_portfolio
 
----
+Rebalance the wallet. Sends a transaction, or simulates it with `simulate: true`.
+
+Swap the wallet's tokens in one transaction so that each has its target share of the total value. Tokens the target does not name are sold completely, liquid staking tokens such as xSTRK included; to keep one, give it a share. Staked and supplied funds are not touched. Check get_balance first, simulate, and show the user every swap.
+
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `target` | string | yes | Percent per token, 100 in total: '50 ETH, 30 USDC, 20 STRK'. |
+| `provider` | string |  | Where to swap. 'auto' asks all and takes the best result after network fees. Default: auto. One of: `fibrous`, `avnu`, `ekubo`, `auto`. |
+| `slippage` | number |  | Percent the output may fall short of the quote. Default: 1, at most 5. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
 ## batch_execute
 
-Execute a batch of mixed operations (swap, stake, supply, send, borrow, repay, withdraw, dca-create, dca-cancel, troves-deposit, troves-withdraw) atomically in a single Starknet multicall.
+Run several operations at once. Sends a transaction, or simulates it with `simulate: true`.
 
-| Param        | Type    | Required | Description                                   |
-| ------------ | ------- | -------- | --------------------------------------------- |
-| `operations` | array   | Yes      | Array of operation objects (minimum 2)        |
-| `simulate`   | boolean | No       | Set `true` to estimate fees without executing |
+Run several operations in one transaction: all of them happen, or none. They run in the given order, and a later one can use what an earlier one returns, such as withdrawing from a pool and swapping the tokens. Cheaper and safer than separate transactions. Each loan, and each token supplied to a pool, can change only once per batch, and a Troves withdrawal cannot follow another operation on the same strategy.
 
-Each operation has a `type` and `params`:
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `operations` | array | yes | Parameters mean the same as in the tools for single operations. Amounts are decimal strings or 'max', tokens are symbols, 'pool' of supply, withdraw, borrow and repay is a Vesu pool name. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
-| Type     | Params                                   | Example                                                                                      |
-| -------- | ---------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `swap`   | `amount`, `from_token`, `to_token`       | `{ "type": "swap", "params": { "amount": "100", "from_token": "USDC", "to_token": "ETH" } }` |
-| `stake`  | `amount`, `token`, `pool` or `validator` | `{ "type": "stake", "params": { "amount": "50", "token": "STRK", "validator": "karnot" } }`  |
-| `supply` | `amount`, `token`, `pool`                | `{ "type": "supply", "params": { "amount": "200", "token": "USDC", "pool": "Prime" } }`      |
-| `send`   | `amount`, `token`, `to`                  | `{ "type": "send", "params": { "amount": "10", "token": "STRK", "to": "0x04a3..." } }`       |
-| `borrow` | `collateral_amount`, `collateral_token`, `borrow_amount`, `borrow_token`, `pool` | `{ "type": "borrow", "params": { "collateral_amount": "0.5", "collateral_token": "ETH", "borrow_amount": "500", "borrow_token": "USDC", "pool": "Prime" } }` |
-| `repay`  | `amount`, `token`, `collateral_token`, `pool` | `{ "type": "repay", "params": { "amount": "100", "token": "USDC", "collateral_token": "ETH", "pool": "Prime" } }` |
-| `withdraw` | `amount`, `token`, `pool`              | `{ "type": "withdraw", "params": { "amount": "200", "token": "USDC", "pool": "Prime" } }`    |
-| `dca-create` | `sell_amount`, `sell_token`, `buy_token`, `amount_per_cycle`, `frequency?` | `{ "type": "dca-create", "params": { "sell_amount": "1000", "sell_token": "USDC", "buy_token": "ETH", "amount_per_cycle": "10" } }` |
-| `dca-cancel` | `order_id`, `provider?`              | `{ "type": "dca-cancel", "params": { "order_id": "abc123" } }`                                |
-| `troves-deposit` | `amount`, `strategy_id`, `token?`  | `{ "type": "troves-deposit", "params": { "amount": "100", "strategy_id": "evergreen_strk" } }` |
-| `troves-withdraw` | `amount`, `strategy_id`, `token?` | `{ "type": "troves-withdraw", "params": { "amount": "50", "strategy_id": "evergreen_strk" } }` |
-
-> **Note:** Minimum 2 operations required per batch. Each operation is executed atomically — if any fails, the entire batch reverts.
-
----
-
-> **CLI equivalent:** [Trading Commands](/docs/cli/trading) and [Batch Command](/docs/cli/batch)
+| `type` | `params`, optional ones in brackets |
+| --- | --- |
+| `swap` | `amount`, `from_token`, `to_token`, [`slippage`] |
+| `send` | `amount`, `token`, `to` |
+| `stake` | `amount`, [`token`], [`validator`], [`pool`] |
+| `lst-stake` | `amount`, [`asset`] |
+| `lst-redeem` | `amount`, [`asset`] |
+| `supply` | `amount`, `token`, `pool` |
+| `withdraw` | `amount`, `token`, `pool` |
+| `borrow` | `collateral_amount`, `collateral_token`, `borrow_amount`, `borrow_token`, `pool` |
+| `repay` | `amount`, `token`, `collateral_token`, `pool` |
+| `dca-create` | `sell_amount`, `sell_token`, `buy_token`, `amount_per_cycle`, [`frequency`], [`provider`] |
+| `dca-cancel` | `order_id`, [`provider`] |
+| `troves-deposit` | `strategy_id`, `amount`, [`token`], [`amount2`], [`token2`] |
+| `troves-withdraw` | `strategy_id`, `amount`, [`token`], [`amount2`], [`token2`] |

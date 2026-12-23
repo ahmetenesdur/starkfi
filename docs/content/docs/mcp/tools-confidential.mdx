@@ -1,117 +1,77 @@
 ---
-title: Confidential Tools
-description: 7 tools for privacy-preserving transfers via Tongo Cash — fund, transfer, withdraw, ragequit, rollover
+title: Confidential tools
+description: Confidential transfers with Tongo.
 ---
 
-> **Prerequisite:** Confidential tools require an active authenticated session and Tongo configuration. Call `get_auth_status` first, then `confidential_setup`.
+{/* Generated from the source code by `pnpm docs:generate`. Do not edit. */}
 
-> **Known issue in v0.7.2 and earlier:** the published package shipped a stub instead of the Tongo SDK, so every confidential tool except `confidential_setup` fails with a `… is not a constructor` error. Fixed in v0.8.0.
-
-## Recommended Flow
-
-```
-1. confidential_setup     →  One-time credential setup
-2. confidential_balance   →  Check state before operations
-3. confidential_fund      →  Move public tokens to private balance
-4. confidential_transfer  →  Send tokens privately
-5. confidential_rollover  →  Activate received pending balance
-6. confidential_withdraw  →  Convert private balance to public
-7. confidential_ragequit  →  Emergency full exit (if needed)
-```
-
----
-
-## confidential_setup
-
-Configures Tongo Cash credentials. The private key is stored locally and never sent to the network. Must be called before any other confidential tool.
-
-> **Tip: Obtaining a Tongo Key**
-> Users can generate or export their confidential Tongo private key through the [Tongo Cash](https://tongo.cash/) or refer to the [Tongo Documentation](https://docs.tongo.cash/protocol/contracts.html) for more details. Keep this key completely separate from your Starknet wallet key.
-
-| Param              | Type   | Required | Description                                             |
-| ------------------ | ------ | -------- | ------------------------------------------------------- |
-| `tongo_key`        | string | Yes      | Tongo private key (kept locally, never sent to network) |
-| `contract_address` | string | Yes      | Tongo contract address on Starknet (`0x…`)              |
-
-> **Important:** This is a **configuration** tool. It writes credentials to local storage, not to the blockchain.
-
----
+Start the server with `--toolsets confidential` to register only this group.
 
 ## confidential_balance
 
-Returns the confidential account state: active balance, pending balance, nonce, and Tongo address. Call this before fund/transfer/withdraw to verify current state.
+Confidential balance. Reads only.
 
-_No input parameters required._
+Get the user's confidential (Tongo) balance, their Tongo address and the token. 'pending' was received but is spendable only after confidential_rollover. If this fails with CONFIDENTIAL_NOT_CONFIGURED, the user has to run 'starkfi conf-setup' in a terminal; never ask them for the Tongo key.
 
-This is a **read-only** tool — safe to call without user confirmation.
-
----
+No inputs.
 
 ## confidential_fund
 
-Funds the confidential account by converting public ERC-20 tokens into private confidential balance.
+Fund the confidential account. Sends a transaction, or simulates it with `simulate: true`.
 
-| Param      | Type    | Required | Description                                               |
-| ---------- | ------- | -------- | --------------------------------------------------------- |
-| `amount`   | string  | Yes      | Amount to fund (e.g. `100`)                               |
-| `token`    | string  | No       | Token symbol (default: `USDC`)                            |
-| `simulate` | boolean | No       | Set `true` to estimate fees without sending a transaction |
+Move public tokens from the wallet into the user's confidential balance. The amount is public. Check the token with confidential_balance first.
 
-> **Important:** This is a **transactional** tool. Always confirm with the user before moving funds.
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | string | yes | Amount, such as '100', or 'max'. |
+| `token` | string |  | Only a check: fails unless the configured contract holds this token. Leave it out to use the contract's token. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
 ## confidential_transfer
 
-Transfers tokens confidentially to another Tongo account. ZK proofs are generated locally and submitted on-chain. Recipient is identified by their elliptic curve public key (x, y), **not** a Starknet address.
+Confidential transfer. Sends a transaction, or simulates it with `simulate: true`.
 
-| Param         | Type    | Required | Description                                               |
-| ------------- | ------- | -------- | --------------------------------------------------------- |
-| `amount`      | string  | Yes      | Amount to transfer                                        |
-| `recipient_x` | string  | Yes      | Recipient public key X coordinate (BigNumberish)          |
-| `recipient_y` | string  | Yes      | Recipient public key Y coordinate (BigNumberish)          |
-| `token`       | string  | No       | Token symbol (default: `USDC`)                            |
-| `simulate`    | boolean | No       | Set `true` to estimate fees without sending a transaction |
+Send tokens from the confidential balance to another Tongo account; the amount is encrypted on chain. The recipient is a Tongo address or public key, not a Starknet address, and must use the same Tongo contract. Transfers cannot be undone.
 
-> **Important:** This is a **transactional** tool. Always confirm the recipient public key and amount with the user before sending.
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | string | yes | Amount, such as '50', or 'max'. |
+| `recipient` | string |  | Recipient's Tongo address (base58). |
+| `recipient_x` | string |  | Instead of recipient: x coordinate of their public key. |
+| `recipient_y` | string |  | y coordinate, together with recipient_x. |
+| `token` | string |  | Only a check: fails unless the configured contract holds this token. Leave it out to use the contract's token. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
 ## confidential_withdraw
 
-Withdraws from confidential account to a public Starknet address. Converts private balance back to public ERC-20 tokens.
+Withdraw from the confidential account. Sends a transaction, or simulates it with `simulate: true`.
 
-| Param      | Type    | Required | Description                                               |
-| ---------- | ------- | -------- | --------------------------------------------------------- |
-| `amount`   | string  | Yes      | Amount to withdraw                                        |
-| `to`       | string  | No       | Recipient Starknet address (default: own wallet)          |
-| `token`    | string  | No       | Token symbol (default: `USDC`)                            |
-| `simulate` | boolean | No       | Set `true` to estimate fees without sending a transaction |
+Turn confidential balance back into public tokens. The amount and the receiving address are public. A pending balance needs confidential_rollover first.
 
-> **Important:** This is a **transactional** tool. Always confirm the withdrawal amount and recipient with the user.
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | string | yes | Amount, such as '100', or 'max'. |
+| `to` | string |  | Starknet address to pay (0x...). Default: the connected wallet. |
+| `token` | string |  | Only a check: fails unless the configured contract holds this token. Leave it out to use the contract's token. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
 ## confidential_ragequit
 
-Emergency exit — withdraws the entire confidential balance to a public address. Use when you need to exit immediately.
+Withdraw everything confidential. Sends a transaction, or simulates it with `simulate: true`.
 
-| Param | Type   | Required | Description                                      |
-| ----- | ------ | -------- | ------------------------------------------------ |
-| `to`  | string | No       | Recipient Starknet address (default: own wallet) |
+Withdraw the entire spendable confidential balance to a public address. A pending balance is not included; run confidential_rollover first.
 
-> **Important:** This is a **destructive** tool — it empties the entire confidential balance. Always warn the user and get explicit confirmation.
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `to` | string |  | Starknet address to pay (0x...). Default: the connected wallet. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
 ## confidential_rollover
 
-Activates pending confidential balance. Received transfers start as "pending" and must be rolled over to become spendable.
+Roll over pending balance. Sends a transaction, or simulates it with `simulate: true`.
 
-_No input parameters required._
+Make received confidential transfers (the 'pending' part of confidential_balance) spendable.
 
-> **Tip:** After confirming a confidential transfer was received, remind the user to call this tool to activate their pending balance.
-
----
-
-> **CLI equivalent:** [Confidential Commands](/docs/cli/confidential)
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |

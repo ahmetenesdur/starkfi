@@ -1,71 +1,66 @@
-import { readFileSync, writeFileSync, unlinkSync, mkdirSync, chmodSync, statSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 import { DATA_DIR } from "../../lib/config.js";
-import { ErrorCode, StarkfiError } from "../../lib/errors.js";
+import { readPrivateFile, writePrivateFile } from "../../lib/private-file.js";
+import { ACCOUNT_CLASSES, NETWORKS } from "../../lib/types.js";
 
-const sessionSchema = z.object({
+/** Signs through an auth server that holds the Privy credentials. */
+const privySessionSchema = z.object({
 	type: z.literal("privy"),
-	network: z.enum(["mainnet", "sepolia"]),
+	network: z.enum(NETWORKS),
 	address: z.string(),
 	userId: z.string(),
 	walletId: z.string(),
 	publicKey: z.string(),
+	/** Bearer token for the auth server; it can sign transactions until it expires. */
 	token: z.string(),
+	/** `<auth server>/sign/hash`. The Telegram bot writes this file too, so the shape is shared. */
 	serverUrl: z.string(),
 });
 
+/** Signs on this machine with a key from an encrypted keystore or STARKFI_PRIVATE_KEY. */
+const localSessionSchema = z.object({
+	type: z.literal("local"),
+	network: z.enum(NETWORKS),
+	address: z.string(),
+	publicKey: z.string(),
+	accountClass: z.enum(ACCOUNT_CLASSES),
+});
+
+const sessionSchema = z.discriminatedUnion("type", [privySessionSchema, localSessionSchema]);
+
+export type PrivySession = z.infer<typeof privySessionSchema>;
+export type LocalSession = z.infer<typeof localSessionSchema>;
 export type Session = z.infer<typeof sessionSchema>;
 
 const SESSION_FILE = join(DATA_DIR, "session.json");
 
-// The session holds a bearer token that can sign transactions; owner-only access.
-const SESSION_FILE_MODE = 0o600;
-
+/** The session on disk, or null when there is none or it is not usable. */
 export function loadSession(): Session | null {
-	// Tighten files written by older versions with the default (umask) mode.
+	const raw = readPrivateFile(SESSION_FILE);
+	if (raw === null) return null;
 	try {
-		if ((statSync(SESSION_FILE).mode & 0o077) !== 0) chmodSync(SESSION_FILE, SESSION_FILE_MODE);
-	} catch {
-		// noop — file may not exist; a failed chmod must not hide the session
-	}
-
-	try {
-		const raw = readFileSync(SESSION_FILE, "utf-8");
-		const result = sessionSchema.safeParse(JSON.parse(raw));
-		return result.success ? result.data : null;
+		return sessionSchema.safeParse(JSON.parse(raw)).data ?? null;
 	} catch {
 		return null;
 	}
 }
 
 export function saveSession(session: Session): void {
-	const filePath = SESSION_FILE;
-	mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
-	sessionSchema.parse(session);
-	// `mode` only applies when the file is created; chmod covers an existing file.
-	writeFileSync(filePath, JSON.stringify(session, null, 2), {
-		encoding: "utf-8",
-		mode: SESSION_FILE_MODE,
-	});
-	chmodSync(filePath, SESSION_FILE_MODE);
+	writePrivateFile(SESSION_FILE, JSON.stringify(sessionSchema.parse(session), null, 2));
 }
 
 export function clearSession(): void {
-	try {
-		unlinkSync(SESSION_FILE);
-	} catch {
-		// noop — file may not exist
-	}
+	rmSync(SESSION_FILE, { force: true });
 }
 
-// Decode the JWT payload's exp (no signature verification — client-side use only).
+/** The token's `exp`, read without verifying the signature: only the server's answer is binding. */
 export function sessionTokenExpiry(token: string): Date | null {
 	try {
-		const parts = token.split(".");
-		if (parts.length !== 3 || !parts[1]) return null;
-
-		const payload: unknown = JSON.parse(Buffer.from(parts[1], "base64url").toString());
+		const payload: unknown = JSON.parse(
+			Buffer.from(token.split(".")[1] ?? "", "base64url").toString()
+		);
 		if (typeof payload !== "object" || payload === null || !("exp" in payload)) return null;
 		return typeof payload.exp === "number" && payload.exp > 0
 			? new Date(payload.exp * 1000)
@@ -73,33 +68,4 @@ export function sessionTokenExpiry(token: string): Date | null {
 	} catch {
 		return null;
 	}
-}
-
-function isSessionExpired(token: string): boolean {
-	const expiry = sessionTokenExpiry(token);
-	if (!expiry) return false;
-
-	// Buffer before actual expiry to avoid mid-request failures
-	const SESSION_EXPIRY_BUFFER_MS = 300_000;
-	return Date.now() >= expiry.getTime() - SESSION_EXPIRY_BUFFER_MS;
-}
-
-export function requireSession(): Session {
-	const session = loadSession();
-	if (!session) {
-		throw new StarkfiError(
-			ErrorCode.AUTH_REQUIRED,
-			"Not authenticated. Run 'starkfi auth login <email>' first."
-		);
-	}
-
-	if (isSessionExpired(session.token)) {
-		clearSession();
-		throw new StarkfiError(
-			ErrorCode.SESSION_EXPIRED,
-			"Session expired. Please re-authenticate with 'starkfi auth login <email>'"
-		);
-	}
-
-	return session;
 }

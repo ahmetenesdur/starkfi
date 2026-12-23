@@ -1,86 +1,91 @@
 ---
-title: Wallet Commands
-description: Wallet management — address, balance, send, deploy
+title: Wallet
+description: Balances, transfers, and deploying the account
 ---
 
-> **Prerequisite:** All wallet commands require an active authenticated session. Run `starkfi auth login` first.
+These commands show what your account holds and move tokens out of it. [Wallets and authentication](/docs/authentication) explains how to create, import, switch and back up wallets.
 
-## address
-
-Shows your authenticated wallet address and network.
+## See what you have
 
 ```bash
 starkfi address
-```
-
----
-
-## balance
-
-Shows token balances in your wallet.
-
-```bash
 starkfi balance
-starkfi balance --token STRK
-starkfi balance --json
 ```
 
-**Flags:**
+```text
+  Balances
 
-| Flag                   | Description                                          |
-| ---------------------- | ---------------------------------------------------- |
-| `-t, --token <symbol>` | Check a specific token (e.g., `STRK`, `ETH`, `USDC`) |
-| `--json`               | Output raw JSON                                      |
+  Address  0x0480...2d8c
+  Network  mainnet
 
-Omit `--token` to fetch all non-zero balances.
+  Token    Balance
+  ───────  ──────────────────
+  USDC     81513.719076 USDC
+  ETH      5.258534 ETH
+  STRK     346894.670803 STRK
+  USDC.e   1447.729572 USDC.e
+  strkBTC  0.163237 strkBTC
+```
 
----
+The list covers the tokens in `starkfi tokens`. Amounts are cut to six decimals; `--token` and `--json` show all of them. A token whose contract does not answer is named as not readable, not shown as zero.
 
-## send
+[`starkfi portfolio`](/docs/cli/portfolio) adds staked, supplied and borrowed amounts, and USD values.
 
-Sends tokens to another Starknet address. Automatically validates the recipient address and checks your balance before executing.
+## Send tokens
 
 ```bash
-starkfi send <amount> <token> <recipient>
+starkfi send 10 STRK 0x01f0...708b --simulate
+starkfi send 10 STRK 0x01f0...708b
 ```
 
-**Arguments:**
+`starkfi send max USDC 0x01f0...` sends everything. If the token pays your network fees, about $1 of it stays.
 
-| Argument    | Description                                |
-| ----------- | ------------------------------------------ |
-| `amount`    | Amount to send (e.g., `100`, `0.5`)        |
-| `token`     | Token symbol (e.g., `ETH`, `STRK`, `USDC`) |
-| `recipient` | Destination Starknet address (`0x...`)     |
+**A transfer cannot be undone.** Compare the whole address, not only its first and last digits. StarkFi catches two mistakes:
 
-**Flags:**
+- It refuses to send tokens to a token contract, where they would be lost.
+- It tells you when no account is deployed at the address:
 
-| Flag         | Description                   |
-| ------------ | ----------------------------- |
-| `--simulate` | Estimate fees without sending |
-| `--json`     | Output raw JSON               |
-
-**Examples:**
-
-```bash
-starkfi send 100 STRK 0x04a3...abcd
-starkfi send 0.5 ETH 0x07b1...def --simulate
-starkfi send 50 USDC 0x04a3...abcd --json
+```text
+  Note  No account is deployed at the recipient address yet. That is normal for a new wallet; make sure the address is right.
 ```
 
-> **Tip:** Always use `--simulate` first to preview the estimated fee before sending.
+An exchange may ask for its deposit address on Starknet. An address for Ethereum or another network does not work.
 
----
+To allow transfers to known addresses only, set up [allowed recipients](/docs/cli/limits#allowed-recipients).
 
-## deploy
+To send without revealing the amount, use [confidential transfers](/docs/cli/confidential).
 
-Deploys your smart contract wallet to the network. Required once before sending any transaction from a new wallet.
+## Deploy the account
+
+An account on Starknet is a contract. A new address can receive tokens, but it can only send once the contract is deployed. Your first transaction does that. You can also do it on its own:
 
 ```bash
 starkfi deploy
 ```
 
-Safe to call multiple times — returns the current status if already deployed. The wallet is also auto-deployed on first transaction if needed.
+The deployment costs a network fee. Without funds it fails, and nothing is lost:
 
----
+```text
+✖ The account has too little STRK to pay the network fee. Add some, or pay with a token it holds: 'starkfi config set-gas-token <token>'. Nothing was sent.
+```
 
-> **MCP equivalent:** [Wallet Tools](/docs/mcp/tools-wallet) — `get_balance`, `send_tokens`, `deploy_account`, `get_portfolio`, `rebalance_portfolio`
+If the account is deployed already, the command says so and does nothing.
+
+An imported Braavos account that is not deployed yet needs this command before anything else, and it has to pay the fee [directly](/docs/configuration#network-fees).
+
+## When something does not work
+
+`starkfi status` checks whether a wallet is connected and can sign, whether its auth server answers, and whether the swap API is online:
+
+```text
+  Ready
+  Authenticated  yes
+  Can sign       yes
+  Type           local
+  Address        0x0619...b2d2
+  Network        mainnet
+  Fee mode       gasless (paid in STRK through the paymaster)
+  Swap api       online
+```
+
+Options: [`balance`](/docs/cli/reference#balance), [`send`](/docs/cli/reference#send), [`deploy`](/docs/cli/reference#deploy), [`status`](/docs/cli/reference#status). For agents: [wallet tools](/docs/mcp/tools-wallet).

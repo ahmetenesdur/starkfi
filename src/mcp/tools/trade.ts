@@ -1,151 +1,140 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import {
-	handleGetSwapQuote,
-	handleSwapTokens,
-	handleGetMultiSwapQuote,
-	handleMultiSwap,
-	handleBatchExecute,
-} from "../handlers/index.js";
-import { withErrorHandling } from "./error-handling.js";
+import { prepareRebalance } from "../../services/rebalance/rebalance.js";
+import { SWAP_PROVIDERS } from "../../services/swap/providers.js";
+import { getMultiSwapQuotes, getSwapQuotes, presentSwapQuotes } from "../../services/swap/quote.js";
+import { prepareMultiSwap, prepareSwap } from "../../services/swap/swap.js";
+import { openWallet } from "../../services/wallet/context.js";
+import type { ToolRegistry } from "../registry.js";
 
-const providerParam = z
-	.enum(["auto", "fibrous", "avnu", "ekubo"])
-	.optional()
-	.default("fibrous")
-	.describe("Swap provider: fibrous (default), avnu, ekubo, or auto (race all)");
+const pairInput = {
+	from_token: z.string().describe("Token to sell: a symbol such as 'USDC', or an address"),
+	to_token: z.string().describe("Token to buy: a symbol such as 'ETH', or an address"),
+};
 
-const swapItemSchema = z.object({
-	amount: z.string().describe("Amount to swap in (e.g. '100', '0.5')"),
-	from_token: z.string().describe("Source token symbol (e.g. 'USDC', 'ETH')"),
-	to_token: z.string().describe("Destination token symbol (e.g. 'ETH', 'STRK')"),
+const swapOptions = (auto: string) => ({
+	provider: z
+		.enum([...SWAP_PROVIDERS, "auto"])
+		.optional()
+		.describe(`Where to swap. 'auto' ${auto}. Default: auto`),
+	// Only a person can accept more, in a terminal: a misled agent must not be able to trade
+	// at any price. The same goes for the price impact, which is not an input at all.
+	slippage: z
+		.number()
+		.max(5)
+		.optional()
+		.describe("Percent the output may fall short of the quote. Default: 1, at most 5"),
+});
+const quoteOptions = swapOptions("asks all; their network fees differ too, and are not included");
+const tradeOptions = swapOptions("asks all and takes the best result after network fees");
+
+const swapsInput = (amount: string) =>
+	z
+		.array(z.strictObject({ amount: z.string().describe(amount), ...pairInput }))
+		.min(2)
+		.max(3)
+		.describe("2 or 3 swaps");
+
+interface SwapItem {
+	amount: string;
+	from_token: string;
+	to_token: string;
+}
+
+const toPair = ({ amount, from_token, to_token }: SwapItem) => ({
+	amount,
+	from: from_token,
+	to: to_token,
 });
 
-export function registerTradeTools(server: McpServer): number {
-	server.registerTool(
+export function registerTradeTools(tools: ToolRegistry): void {
+	tools.query(
+		"trade",
 		"get_swap_quote",
 		{
+			title: "Swap quote",
 			description:
-				"Get a swap quote via Fibrous (default). Use provider='auto' to race all providers for best price. ALWAYS use this BEFORE calling swap_tokens so the user can review the expected output.",
-			inputSchema: z.object({
-				amount: z.string().describe("Amount to swap in (e.g. '0.1', '100')"),
-				from_token: z.string().describe("Source token symbol to sell (e.g. 'ETH', 'USDC')"),
-				to_token: z
-					.string()
-					.describe("Destination token symbol to buy (e.g. 'STRK', 'DAI')"),
-				provider: providerParam,
-			}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+				"Show what a swap would return: the expected and the least output, and the price impact, which is the value lost against market prices. Needs no wallet. Call it before swap_tokens and show the user the result.",
+			input: {
+				amount: z.string().describe("Amount to sell, such as '0.1'"),
+				...pairInput,
+				...quoteOptions,
+			},
 		},
-		withErrorHandling(handleGetSwapQuote)
+		async ({ provider, slippage, ...pair }) =>
+			presentSwapQuotes(
+				await getSwapQuotes(await openWallet("public"), {
+					...toPair(pair),
+					provider,
+					slippage,
+				})
+			)
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"trade",
 		"swap_tokens",
 		{
+			title: "Swap tokens",
 			description:
-				"Execute a token swap via Fibrous (default) or a specified provider. Set simulate=true to estimate fees without executing. ONLY call this after showing the user a quote via get_swap_quote.",
-			inputSchema: z.object({
-				amount: z.string().describe("Amount to swap in (e.g. '0.1', '100')"),
-				from_token: z.string().describe("Source token symbol to sell (e.g. 'ETH', 'STRK')"),
-				to_token: z
-					.string()
-					.describe("Destination token symbol to buy (e.g. 'USDC', 'DAI')"),
-				slippage: z.number().optional().describe("Slippage tolerance % (default: 1)"),
-				simulate: z
-					.boolean()
-					.optional()
-					.describe(
-						"Set true to simulate only — estimates fees without sending a transaction"
-					),
-				provider: providerParam,
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+				"Swap one token for another. Simulate it first. A swap that loses 15% of its value or more is refused with PRICE_IMPACT_TOO_HIGH; only the user can make such a swap, in a terminal.",
+			input: {
+				amount: z.string().describe("Amount to sell, such as '0.1', or 'max'"),
+				...pairInput,
+				...tradeOptions,
+			},
 		},
-		withErrorHandling(handleSwapTokens)
+		(ctx, { provider, slippage, ...pair }) =>
+			prepareSwap(ctx, { ...toPair(pair), provider, slippage })
 	);
 
-	server.registerTool(
+	tools.query(
+		"trade",
 		"get_multi_swap_quote",
 		{
+			title: "Quotes for several swaps",
 			description:
-				"Get multi-swap quotes via Fibrous (default) or a specified provider per pair.",
-			inputSchema: z.object({
-				swaps: z
-					.array(swapItemSchema)
-					.min(2)
-					.max(3)
-					.describe("Array of swap pairs (2-3 items)"),
-				provider: providerParam,
-			}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+				"Quote 2 or 3 swaps at once, each on its own. Needs no wallet. Call it before multi_swap and show the user the result.",
+			input: { swaps: swapsInput("Amount to sell, such as '0.1'"), ...quoteOptions },
 		},
-		withErrorHandling(handleGetMultiSwapQuote)
+		async ({ swaps, ...options }) => {
+			const quotes = await getMultiSwapQuotes(await openWallet("public"), {
+				swaps: swaps.map(toPair),
+				...options,
+			});
+			return { swaps: quotes.map(presentSwapQuotes) };
+		}
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"trade",
 		"multi_swap",
 		{
+			title: "Several swaps in one transaction",
 			description:
-				"Execute multiple token swaps via Fibrous (default) in a single transaction. Call get_multi_swap_quote first to preview.",
-			inputSchema: z.object({
-				swaps: z
-					.array(swapItemSchema)
-					.min(2)
-					.max(3)
-					.describe("Array of swap pairs (2-3 items)"),
-				slippage: z.number().optional().describe("Slippage tolerance % (default: 1)"),
-				simulate: z
-					.boolean()
-					.optional()
-					.describe("Set true to simulate only — estimates fees without executing"),
-				provider: providerParam,
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+				"Make 2 or 3 swaps in one transaction: either all of them happen or none. For a single swap use swap_tokens. Simulate it first.",
+			input: {
+				swaps: swapsInput("Amount to sell, such as '0.1', or 'max'"),
+				...tradeOptions,
+			},
 		},
-		withErrorHandling(handleMultiSwap)
+		(ctx, { swaps, ...options }) =>
+			prepareMultiSwap(ctx, { swaps: swaps.map(toPair), ...options })
 	);
 
-	server.registerTool(
-		"batch_execute",
+	tools.transaction(
+		"trade",
+		"rebalance_portfolio",
 		{
+			title: "Rebalance the wallet",
 			description:
-				"Execute multiple DeFi operations in a single Starknet transaction (multicall). Supports: swap, stake, supply, send, borrow, repay, withdraw, dca-create, dca-cancel. Requires at least 2 operations.",
-			inputSchema: z.object({
-				operations: z
-					.array(
-						z.object({
-							type: z
-								.enum([
-									"swap",
-									"stake",
-									"supply",
-									"send",
-									"borrow",
-									"repay",
-									"withdraw",
-									"dca-create",
-									"dca-cancel",
-								])
-								.describe("Operation type"),
-							params: z
-								.record(z.string(), z.string())
-								.describe(
-									"Operation params. swap: {amount, from_token, to_token}. stake: {amount, token?, pool? or validator?}. supply: {amount, token, pool}. send: {amount, token, to}. borrow: {collateral_amount, collateral_token, borrow_amount, borrow_token, pool}. repay: {amount, token, collateral_token, pool}. withdraw: {amount, token, pool}. dca-create: {sell_amount, sell_token, buy_token, amount_per_cycle, frequency?}. dca-cancel: {order_id?, order_address?, provider?}."
-								),
-						})
-					)
-					.min(2)
-					.describe("Array of operations to batch (min 2)"),
-				simulate: z
-					.boolean()
-					.optional()
-					.describe("Set true to simulate only — estimates fees without executing"),
-			}),
-			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+				"Swap the wallet's tokens in one transaction so that each has its target share of the total value. Tokens the target does not name are sold completely, liquid staking tokens such as xSTRK included; to keep one, give it a share. Staked and supplied funds are not touched. Check get_balance first, simulate, and show the user every swap.",
+			input: {
+				target: z
+					.string()
+					.describe("Percent per token, 100 in total: '50 ETH, 30 USDC, 20 STRK'"),
+				...tradeOptions,
+			},
 		},
-		withErrorHandling(handleBatchExecute)
+		prepareRebalance
 	);
-
-	return 5;
 }

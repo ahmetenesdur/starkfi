@@ -1,127 +1,105 @@
 ---
-title: Staking Tools
-description: 8 tools for staking operations — STRK, WBTC, tBTC, SolvBTC, LBTC
+title: Staking tools
+description: Staking with Starknet validators.
 ---
 
-> **Prerequisite:** All staking tools require an active authenticated session. Call `get_auth_status` first to verify.
+{/* Generated from the source code by `pnpm docs:generate`. Do not edit. */}
 
-## Recommended Flow
-
-```
-1. list_validators     →  Find validators on the network
-2. list_pools          →  Find pools for a validator
-3. get_staking_info    →  Check existing position (if any)
-4. stake_tokens        →  Stake tokens into a pool
-5. get_stake_status    →  View staking dashboard
-```
-
----
+Start the server with `--toolsets staking` to register only this group.
 
 ## list_validators
 
-List all known Starknet staking validators.
+Validators. Reads only.
 
-**Parameters:** None
+List the Starknet validators StarkFi knows by name, with their commission (the share of rewards they keep) and the tokens they take. Those under 'exited' no longer stake. Use it to choose a validator; to stake with one the user has named, call stake_tokens directly.
 
-Returns validator names and staker addresses for the current network. This is a **read-only** tool.
-
----
+No inputs.
 
 ## list_pools
 
-List delegation pools for a specific validator.
+Staking pools of a validator. Reads only.
 
-| Param       | Type   | Required | Description                                                                  |
-| ----------- | ------ | -------- | ---------------------------------------------------------------------------- |
-| `validator` | string | Yes      | Validator name (e.g., `Karnot`) or staker address. Supports partial matches. |
+List a validator's delegation pools: address, token, total delegated stake and commission. Pools with open=false belong to a validator that has left staking; stake can only be taken out of them.
 
-This is a **read-only** tool.
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `validator` | string | yes | Validator name, or a part of it that fits only one, or staker address. |
 
 ## get_staking_info
 
-Get staking position info for a specific pool: staked balance, unclaimed rewards, total balance, commission, and unpooling cooldown.
+Stake in one pool. Reads only.
 
-| Param  | Type   | Required | Description                     |
-| ------ | ------ | -------- | ------------------------------- |
-| `pool` | string | Yes      | Pool contract address (`0x...`) |
+Get one delegation pool and the account's position in it: stake, unclaimed rewards, and the amount being unstaked with the time it can be withdrawn. Rewards are always STRK. For all pools at once use get_stake_status.
 
-This is a **read-only** tool.
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `validator` | string |  | Validator name, such as 'Karnot', or staker address. Give this or 'pool'. |
+| `pool` | string |  | Pool address (0x...), instead of 'validator'. |
+| `token` | string |  | Token of the validator's pool, such as 'WBTC'. Default: STRK, or the pool's own. |
+| `address` | string |  | Another account to read (0x...). Default: the connected wallet. |
 
 ## get_stake_status
 
-Scan all known validators and pools to return a consolidated staking dashboard with total staked, total rewards, unpooling amounts, cooldown dates, and per-pool breakdown.
+All staking positions. Reads only.
 
-| Param       | Type   | Required | Description                                                 |
-| ----------- | ------ | -------- | ----------------------------------------------------------- |
-| `validator` | string | No       | Optional validator name or staker address to filter results |
+Find the account's stake with every validator StarkFi knows, including those that have left staking. Validators and pools under 'unavailable' could not be read; do not treat them as no stake. A validator that list_validators does not show is only checked when its staker address is given. Endur LST positions (xSTRK) are not included.
 
-This is a **read-only** tool.
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `validator` | string |  | Only this validator: name or staker address. |
+| `address` | string |  | Another account to read (0x...). Default: the connected wallet. |
 
 ## stake_tokens
 
-Stake tokens in a delegation pool. Automatically detects whether to enter the pool or add to an existing delegation.
+Stake tokens. Sends a transaction, or simulates it with `simulate: true`.
 
-| Param    | Type   | Required | Description                                                                |
-| -------- | ------ | -------- | -------------------------------------------------------------------------- |
-| `amount` | string | Yes      | Amount to stake (e.g., `100`, `0.01`)                                      |
-| `pool`   | string | Yes      | Pool contract address (`0x...`)                                            |
-| `token`  | string | No       | Token symbol (default: `STRK`). Supported: STRK, WBTC, tBTC, SolvBTC, LBTC |
+Stake STRK or a BTC token with a validator, as a new stake or on top of an existing one. The stake is locked: getting it back takes a request and a waiting period, which the simulation states in 'note'. Tell the user before staking.
 
-> **Important:** This is a **transactional** tool. Confirm with the user before executing.
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | string | yes | Amount, such as '100', or 'max'. |
+| `validator` | string |  | Validator name, such as 'Karnot', or staker address. Give this or 'pool'. |
+| `pool` | string |  | Pool address (0x...), instead of 'validator'. |
+| `token` | string |  | Token to stake, such as 'WBTC'. Default: STRK. It must be the pool's token. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
 ## unstake_tokens
 
-Unstaking is a **two-step process** with a cooldown period:
+Unstake tokens. Sends a transaction, or simulates it with `simulate: true`.
 
-1. Call with `action: "intent"` to start the exit
-2. Wait for the cooldown period to complete
-3. Call with `action: "exit"` to complete withdrawal
+Take stake back in two steps. action='intent' takes an amount out of the stake and starts the waiting period. action='exit' pays it out to the wallet once that is over; get_stake_status then shows withdrawable=true, and before that the call fails with EXIT_NOT_READY and the time.
 
-| Param    | Type   | Required          | Description                               |
-| -------- | ------ | ----------------- | ----------------------------------------- |
-| `action` | enum   | Yes               | `"intent"` to start, `"exit"` to complete |
-| `pool`   | string | Yes               | Pool contract address (`0x...`)           |
-| `amount` | string | Only for `intent` | Amount to unstake                         |
-| `token`  | string | No                | Token symbol (default: `STRK`)            |
-
-> **Important:** This is a **transactional** tool. The `exit` action can only be called after the cooldown period has elapsed.
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | string | yes | 'intent' first, 'exit' after the wait. One of: `intent`, `exit`. |
+| `validator` | string |  | Validator name, such as 'Karnot', or staker address. Give this or 'pool'. |
+| `pool` | string |  | Pool address (0x...), instead of 'validator'. |
+| `amount` | string |  | Amount to unstake, or 'max'. Only for action='intent'. |
+| `token` | string |  | Token of the validator's pool, such as 'WBTC'. Default: STRK, or the pool's own. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
 ## claim_rewards
 
-Withdraw staking rewards from a pool to the user's wallet.
+Claim staking rewards. Sends a transaction, or simulates it with `simulate: true`.
 
-| Param  | Type   | Required | Description                     |
-| ------ | ------ | -------- | ------------------------------- |
-| `pool` | string | Yes      | Pool contract address (`0x...`) |
+Claim the unclaimed STRK rewards of one delegation pool. They go to the reward address of the stake, which is normally the account itself. Not for Endur LSTs, whose yield is part of the share price.
 
-> **Tip:** Use `get_staking_info` first to check the unclaimed rewards amount.
-
-> **⚠️ Warning:** Do **not** use this tool for Endur LST positions (xSTRK). LST yield is embedded in the share price — there are no separate rewards to claim. Use `lst_redeem` or `lst_exit_all` instead. See [LST Tools](/docs/mcp/tools-lst).
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `validator` | string |  | Validator name, such as 'Karnot', or staker address. Give this or 'pool'. |
+| `pool` | string |  | Pool address (0x...), instead of 'validator'. |
+| `token` | string |  | Token of the validator's pool, such as 'WBTC'. Default: STRK, or the pool's own. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
 ## compound_rewards
 
-Atomically claim and re-stake rewards in a single transaction (compound interest). More gas-efficient than calling `claim_rewards` followed by `stake_tokens` separately.
+Restake staking rewards. Sends a transaction, or simulates it with `simulate: true`.
 
-| Param  | Type   | Required | Description                     |
-| ------ | ------ | -------- | ------------------------------- |
-| `pool` | string | Yes      | Pool contract address (`0x...`) |
+Claim the rewards of one STRK delegation pool and add them to the stake there, in one transaction. BTC pools cannot do this, because their rewards are paid in STRK. Restaked rewards are locked like the stake itself.
 
----
-
-> **⚠️ Warning:** Do **not** use this tool for Endur LST positions. LST yield is automatic via share price appreciation. See [LST Tools](/docs/mcp/tools-lst).
-
----
-
-> **CLI equivalent:** [Staking Commands](/docs/cli/staking)
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `validator` | string |  | Validator name, such as 'Karnot', or staker address. Give this or 'pool'. |
+| `pool` | string |  | Pool address (0x...), instead of 'validator'. |
+| `token` | string |  | Token of the validator's pool, such as 'WBTC'. Default: STRK, or the pool's own. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |

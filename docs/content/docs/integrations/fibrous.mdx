@@ -1,78 +1,47 @@
 ---
-title: Fibrous DEX Aggregator
-description: Optimal swap routing, batch routing, and USD pricing
+title: Fibrous
+description: Swaps with routes over several exchanges
 ---
 
-## Overview
+[Fibrous](https://www.fibrous.finance) is an aggregator: it splits a swap over several exchanges to get a better price. For every swap StarkFi asks Fibrous, [AVNU](/docs/integrations/avnu) and [Ekubo](/docs/integrations/ekubo), and takes the best offer. `--provider fibrous` asks Fibrous alone.
 
-[Fibrous](https://fibrous.finance) is a DEX aggregator on Starknet that finds optimal swap routes across multiple liquidity sources. StarkFi uses Fibrous for all swap operations — single trades, multi-swaps, and batch operations.
-
-> **Mainnet only:** The Fibrous API operates exclusively on Starknet mainnet. Swap-related commands (`trade`, `multi-swap`, `batch --swap`, `portfolio-rebalance`) are not available on Sepolia testnet. All other StarkFi features (lending, staking, batch supply/stake/send, portfolio) are fully network-aware and work on both mainnet and Sepolia.
-
-## How StarkFi Uses Fibrous
-
-| Feature      | Fibrous API                              | StarkFi Command        |
-| ------------ | ---------------------------------------- | ---------------------- |
-| Single Swap  | `getRoute()` → `getCalldata()`           | `trade`                |
-| Multi-Swap   | `getRouteBatch()` → `getCalldataBatch()` | `multi-swap`           |
-| Batch Swap   | `getRoute()` per pair                    | `batch --swap`         |
-| Health Check | `checkFibrousHealth()`                   | `status`               |
-
-## API Endpoints
-
-| Endpoint           | Function               | Purpose                                                  |
-| ------------------ | ---------------------- | -------------------------------------------------------- |
-| `GET /route`       | `getRoute()`           | Get swap route + expected output for a single pair       |
-| `GET /calldata`    | `getCalldata()`        | Get executable calldata with slippage protection         |
-| `GET /routeBatch`  | `getRouteBatch()`      | Batch routing for up to 3 pairs (same destination token) |
-| `GET /healthCheck` | `checkFibrousHealth()` | API health and availability status                       |
-
-**Base URL:** `https://api.fibrous.finance/starknet`
-
-## Configuration
-
-| Setting          | Value                                  |
-| ---------------- | -------------------------------------- |
-| Base URL         | `https://api.fibrous.finance/starknet` |
-| Router Contract  | `0x00f6f4CF62E...FDf5a`                |
-| Default Slippage | 1%                                     |
-| Max Batch Pairs  | 3                                      |
-
-## How Routing Works
-
-### Single Swap
-
-```
-1. getRoute(tokenIn, tokenOut, amount)    →  Find optimal route + expected output
-2. getCalldata(tokenIn, tokenOut, amount) →  Generate executable calldata with slippage
-3. Execute via TxBuilder:  approve → swap
+```bash
+starkfi quote 100 USDC STRK --provider fibrous
+starkfi trade 100 USDC STRK --provider fibrous --simulate
 ```
 
-### Multi-Swap (Batch)
+## Trusted for
 
-When all pairs share the same output token, Fibrous uses the native `routeBatch` endpoint for more efficient routing. Otherwise, StarkFi falls back to parallel individual `getRoute()` calls:
+The route and the expected output. Another provider may offer more, so StarkFi compares them unless you name one.
 
-```
-1. getRouteBatch(pairs)       →  Get routes for 2-3 pairs simultaneously
-2. getCalldataBatch(pairs)    →  Generate calldata for each pair
-3. Execute via TxBuilder:  approve₁ → swap₁ → approve₂ → swap₂ → ...
-```
+## What is checked
 
+The Fibrous API delivers the arguments of the swap. Before StarkFi uses them, it checks:
 
-## Error Handling
+- that they sell your token and amount, and buy the token you asked for
+- that the output goes to your account
+- that the minimum output matches your slippage tolerance (slippage is how far the price may move against you before the swap fails)
 
-| Error                  | Cause                           | Resolution                                      |
-| ---------------------- | ------------------------------- | ----------------------------------------------- |
-| `NO_ROUTE_FOUND`       | No liquidity path exists        | Try a different token pair or smaller amount    |
-| `BATCH_LIMIT_EXCEEDED` | More than 3 pairs in multi-swap | Split into multiple transactions                |
-| `NETWORK_ERROR`        | Fibrous API unreachable         | Check status with `starkfi status`, retry later |
+The router's address is fixed in StarkFi, so the API cannot replace it. StarkFi makes the approval itself, for exactly the amount you sell. It also sets the minimum itself, and the router enforces it on chain. Then the [simulation](/docs/architecture/security#before-a-signature) has to show the same result.
 
-All requests use automatic retry with exponential backoff for transient network errors.
+## Contracts and API
 
----
+| | |
+| --- | --- |
+| API | `https://api.fibrous.finance/starknet` |
+| Router | `0x00f6f4cf62e3c010e0ac2451cc7807b5eec19a40b0faacd00cca3914280fdf5a` |
 
-## See Also
+## Limits
 
-- **[Trading Commands](/docs/cli/trading)** — CLI swap and multi-swap reference
-- **[Trade Tools](/docs/mcp/tools-trade)** — MCP tool equivalents for AI agents
-- **[Error Handling](/docs/architecture/error-handling)** — Full error code reference
+- **Mainnet only.**
+- **The router keeps a fee** from the output: 0.02 % for a swap through a single pool, 0.15 % otherwise. The API quotes before this fee. StarkFi subtracts it, so the amounts you see are after the fee.
+- **Network fees differ between providers.** A route through many pools costs more to execute. For small amounts the fee can matter more than the price. StarkFi counts it when it chooses a provider.
+- A route can fail on chain although it was quoted. The simulation shows that before you pay for it.
+
+`starkfi status` shows whether the API answers.
+
+## See also
+
+- [Trading commands](/docs/cli/trading)
+- [Trade tools](/docs/mcp/tools-trade)
+- [Fibrous documentation](https://docs.fibrous.finance)

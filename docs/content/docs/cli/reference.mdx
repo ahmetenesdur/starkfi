@@ -1,0 +1,1588 @@
+---
+title: Command reference
+description: Every command with its arguments, options and examples.
+---
+
+{/* Generated from the source code by `pnpm docs:generate`. Do not edit. */}
+
+## Account
+
+### auth create
+
+Create a wallet whose key stays on this machine, encrypted.
+
+```bash
+starkfi auth create [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `-n, --network <network>` | mainnet or sepolia (default: the configured network). |
+| `--json` | Print the result as one JSON document. |
+
+```text
+The key is encrypted with your password (scrypt, AES-128-CTR) and never leaves
+this machine. Nobody can restore it: back up the keystore file and the password.
+
+Examples:
+  $ starkfi auth create
+  $ STARKFI_KEYSTORE_PASSWORD=... starkfi auth create --json
+```
+
+### auth import
+
+Import an existing private key or keystore.
+
+```bash
+starkfi auth import [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `-n, --network <network>` | mainnet or sepolia (default: the configured network). |
+| `-a, --address <address>` | Account address (default: the key's own account). |
+| `--account-class <class>` | Account type: argentXV050, argent, braavos, openzeppelin. |
+| `--keystore <file>` | Read the key from a keystore file, such as one from starkli. |
+| `--key-stdin` | Read the private key from standard input. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+The key is asked for without showing it. It is never taken as an argument, where
+your shell history and other processes could see it.
+
+Examples:
+  $ starkfi auth import
+  $ starkfi auth import --address 0x04a3... --keystore ~/.starkli/key.json
+  $ pass show starknet/key | starkfi auth import --key-stdin
+```
+
+### auth use
+
+Switch to another wallet on this machine, or list them.
+
+```bash
+starkfi auth use [address] [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `address` | Wallet to make active. |
+
+| Option | Description |
+| --- | --- |
+| `-n, --network <network>` | mainnet or sepolia (default: the configured network). |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi auth use
+  $ starkfi auth use 0x04a3...
+```
+
+### auth export
+
+Show the private key of the active local wallet.
+
+```bash
+starkfi auth export [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Anyone who sees the key controls the account.
+```
+
+### auth login
+
+Ask the auth server to email a login code.
+
+```bash
+starkfi auth login <email> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `email` | Your email address. |
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+```text
+The auth server holds the wallet's key at Privy and signs for you. Run your own
+and set STARKFI_API_URL to its address: https://docs.starkfi.app/docs/authentication
+
+Example:
+  $ starkfi auth login you@example.com
+```
+
+### auth verify
+
+Log in with the emailed code.
+
+```bash
+starkfi auth verify <email> <code> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `email` | Your email address. |
+| `code` | The code from the email. |
+
+| Option | Description |
+| --- | --- |
+| `-n, --network <network>` | mainnet or sepolia (default: the configured network). |
+| `--json` | Print the result as one JSON document. |
+
+### auth logout
+
+End the session, and revoke it on the auth server.
+
+```bash
+starkfi auth logout [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+### address
+
+Show the active wallet's address.
+
+```bash
+starkfi address [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+### balance
+
+Show token balances.
+
+```bash
+starkfi balance [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `-t, --token <symbol>` | Only this token, such as STRK. |
+| `-a, --address <address>` | Another account; needs no login. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi balance
+  $ starkfi balance --token USDC --json
+  $ starkfi balance --address 0x04a3...
+```
+
+### tokens
+
+List the tokens StarkFi knows.
+
+```bash
+starkfi tokens [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+### send
+
+Send tokens to an address.
+
+```bash
+starkfi send <amount> <token> <recipient> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount, or "max". |
+| `token` | Token symbol, such as STRK. |
+| `recipient` | Starknet address. |
+
+| Option | Description |
+| --- | --- |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi send 10 STRK 0x04a3...
+  $ starkfi send 100 USDC 0x07b2... --simulate
+```
+
+### deploy
+
+Deploy the account contract; other transactions do this on their own.
+
+```bash
+starkfi deploy [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+### portfolio
+
+Show everything an account holds and owes, with USD values.
+
+```bash
+starkfi portfolio [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `-a, --address <address>` | Another account; needs no login. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Covers the wallet, staking, liquid staking, Troves vaults, Vesu lending, recurring
+buys and the confidential balance. The total is assets minus debt.
+
+Examples:
+  $ starkfi portfolio
+  $ starkfi portfolio --address 0x04a3... --json
+```
+
+## Trading
+
+### quote
+
+Show what a swap would return; needs no wallet.
+
+```bash
+starkfi quote <amount> <from> <to> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount to sell. |
+| `from` | Token to sell, such as USDC. |
+| `to` | Token to buy, such as ETH. |
+
+| Option | Description |
+| --- | --- |
+| `-p, --provider <name>` | fibrous, avnu, ekubo, or auto for the best of them (default: auto). |
+| `-s, --slippage <percent>` | How far the output may fall short of the quote (default: 1). |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi quote 0.1 ETH USDC
+  $ starkfi quote 100 USDC STRK --provider avnu --json
+```
+
+### trade
+
+Swap one token for another.
+
+```bash
+starkfi trade <amount> <from> <to> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount to sell, or "max". |
+| `from` | Token to sell, such as USDC. |
+| `to` | Token to buy, such as ETH. |
+
+| Option | Description |
+| --- | --- |
+| `-p, --provider <name>` | fibrous, avnu, ekubo, or auto for the best of them (default: auto). |
+| `-s, --slippage <percent>` | How far the output may fall short of the quote (default: 1). |
+| `--max-price-impact <percent>` | Refuse a swap that loses this much of its value or more (default: 15). |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi trade 0.1 ETH USDC --simulate
+  $ starkfi trade 100 USDC STRK --provider avnu
+  $ starkfi trade max USDC ETH --slippage 0.5
+```
+
+### multi-swap
+
+Make 2 or 3 swaps in one transaction.
+
+```bash
+starkfi multi-swap <pairs> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `pairs` | Swaps in quotes: "100 USDC>ETH, 50 USDC>STRK". |
+
+| Option | Description |
+| --- | --- |
+| `-p, --provider <name>` | fibrous, avnu, ekubo, or auto for the best of them (default: auto). |
+| `-s, --slippage <percent>` | How far the output may fall short of the quote (default: 1). |
+| `--max-price-impact <percent>` | Refuse a swap that loses this much of its value or more (default: 15). |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Write each swap as "100 USDC>ETH" and separate them with commas. The quotes keep the shell
+from taking > as a redirection. Either all swaps happen or none.
+
+Examples:
+  $ starkfi multi-swap "100 USDC>ETH, 50 USDC>STRK" --simulate
+  $ starkfi multi-swap "0.1 ETH>USDC, 500 STRK>USDC" --slippage 0.5
+```
+
+### portfolio-rebalance
+
+Swap the wallet's tokens to reach a target allocation.
+
+```bash
+starkfi portfolio-rebalance [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--target <allocation>` | Percent per token, 100 in total: "50 ETH, 30 USDC, 20 STRK". |
+| `-p, --provider <name>` | fibrous, avnu, ekubo, or auto for the best of them (default: auto). |
+| `-s, --slippage <percent>` | How far the output may fall short of the quote (default: 1). |
+| `--max-price-impact <percent>` | Refuse a swap that loses this much of its value or more (default: 15). |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Every token in the wallet counts, and tokens that the target does not name are sold,
+liquid staking tokens such as xSTRK included. To keep a token, give it a share.
+Staked and supplied funds are not touched. All swaps happen in one transaction.
+Differences below $1 are left alone. Of the token that pays network fees, about $1 per swap
+is kept.
+
+Examples:
+  $ starkfi portfolio-rebalance --target "50 ETH, 30 USDC, 20 STRK" --simulate
+  $ starkfi portfolio-rebalance --target "60 ETH, 40 STRK" --slippage 0.5
+```
+
+### batch
+
+Run several operations in one transaction: all of them, or none.
+
+```bash
+starkfi batch [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--swap <operation>` | Swap: "100 USDC ETH". |
+| `--send <operation>` | Send: "10 STRK 0x04a3...". |
+| `--stake <operation>` | Stake: "50 STRK karnot", or a pool address. |
+| `--lst-stake <operation>` | Liquid stake: "50 STRK". |
+| `--lst-redeem <operation>` | Redeem LST shares: "50 STRK". |
+| `--supply <operation>` | Supply to Vesu: "200 USDC Prime". |
+| `--withdraw <operation>` | Withdraw from Vesu: "200 USDC Prime". |
+| `--borrow <operation>` | Borrow from Vesu: "0.5 ETH 500 USDC Prime". |
+| `--repay <operation>` | Repay Vesu debt: "100 USDC ETH Prime". |
+| `--dca-create <operation>` | Recurring buy: "100 STRK USDC 10 P1D". |
+| `--dca-cancel <order>` | Cancel a recurring buy: "\<order id>". |
+| `--troves-deposit <operation>` | Deposit into Troves: "100 STRK \<strategy id>". |
+| `--troves-withdraw <operation>` | Withdraw from Troves: "100 STRK \<strategy id>". |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Operations run in the order you write them, and a later one can use what an
+earlier one returns. Every option can be repeated.
+
+Examples:
+  $ starkfi batch --swap "0.1 ETH USDC" --stake "50 STRK karnot"
+  $ starkfi batch --withdraw "200 USDC Prime" --swap "200 USDC ETH" --simulate
+```
+
+## Staking
+
+### stake
+
+Stake STRK or BTC tokens with a validator.
+
+```bash
+starkfi stake <amount> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount, or "max". |
+
+| Option | Description |
+| --- | --- |
+| `-v, --validator <name>` | Validator name or staker address. |
+| `-p, --pool <address>` | Pool address, instead of a validator. |
+| `-t, --token <symbol>` | Token to stake (default: STRK). |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi stake 10 -v karnot --simulate
+  $ starkfi stake 0.01 -v karnot -t WBTC
+  $ starkfi stake 100 -p 0x07d6...
+```
+
+### unstake
+
+Take stake back in two steps: intent, then exit after the wait.
+
+```bash
+starkfi unstake <action> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `action` | "intent" to start, "exit" to withdraw afterwards. |
+
+| Option | Description |
+| --- | --- |
+| `-v, --validator <name>` | Validator name or staker address. |
+| `-p, --pool <address>` | Pool address, instead of a validator. |
+| `-t, --token <symbol>` | Token of the validator's pool (default: STRK). |
+| `-a, --amount <amount>` | Amount for the intent step, or "max". |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+The intent step takes the amount out of the stake and starts the waiting period;
+'starkfi stake-status' shows when it ends. The exit step then pays it out.
+
+Examples:
+  $ starkfi unstake intent -v karnot -a 10
+  $ starkfi unstake exit -v karnot
+```
+
+### rewards
+
+Show staking rewards, claim them, or add them to the stake.
+
+```bash
+starkfi rewards [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `-v, --validator <name>` | Validator name or staker address. |
+| `-p, --pool <address>` | Pool address, instead of a validator. |
+| `-t, --token <symbol>` | Token of the validator's pool (default: STRK). |
+| `--claim` | Claim the rewards of one pool. |
+| `--compound` | Claim the rewards of one STRK pool and stake them there. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Rewards are always paid in STRK, in BTC pools too.
+
+Examples:
+  $ starkfi rewards
+  $ starkfi rewards --claim -v karnot
+  $ starkfi rewards --compound -v karnot --simulate
+```
+
+### pools
+
+List a validator's staking pools.
+
+```bash
+starkfi pools <validator> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `validator` | Validator name or staker address. |
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi pools karnot
+```
+
+### validators
+
+List the validators StarkFi knows, with their commission and tokens.
+
+```bash
+starkfi validators [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+### stake-status
+
+Show stake, rewards and withdrawals in progress.
+
+```bash
+starkfi stake-status [validator] [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `validator` | Only this validator: name or staker address. |
+
+| Option | Description |
+| --- | --- |
+| `-a, --address <address>` | Another account; needs no login. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Without an argument, all validators of 'starkfi validators' are checked. For others,
+name the validator by its staker address.
+
+Examples:
+  $ starkfi stake-status
+  $ starkfi stake-status karnot --json
+```
+
+## Lending
+
+### lend-pools
+
+List Vesu lending pools; with a name, show their tokens and rates.
+
+```bash
+starkfi lend-pools [name] [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `name` | Part of a pool name, or an address. |
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi lend-pools
+  $ starkfi lend-pools prime
+  $ starkfi lend-pools --json
+```
+
+### lend-supply
+
+Supply tokens to a Vesu pool to earn interest.
+
+```bash
+starkfi lend-supply <amount> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount, or "max". |
+
+| Option | Description |
+| --- | --- |
+| `-p, --pool <name\|address>` | Pool name, such as Prime, or its address. |
+| `-t, --token <symbol>` | Token to supply, such as USDC. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi lend-supply 100 -p Prime -t USDC
+  $ starkfi lend-supply 0.5 -p Prime -t ETH --simulate
+```
+
+### lend-withdraw
+
+Withdraw supplied tokens from a Vesu pool.
+
+```bash
+starkfi lend-withdraw <amount> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount, or "max". |
+
+| Option | Description |
+| --- | --- |
+| `-p, --pool <name\|address>` | Pool name, such as Prime, or its address. |
+| `-t, --token <symbol>` | Token to withdraw, such as USDC. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+This is for supplied tokens. To take out the collateral of a loan, use lend-close.
+
+Examples:
+  $ starkfi lend-withdraw 50 -p Prime -t USDC
+  $ starkfi lend-withdraw max -p Prime -t ETH --simulate
+```
+
+### lend-borrow
+
+Borrow from a Vesu pool against collateral.
+
+```bash
+starkfi lend-borrow [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `-p, --pool <name\|address>` | Pool name, such as Prime, or its address. |
+| `--collateral-amount <amount>` | Collateral to add, or "max"; 0 to borrow against what is already there. |
+| `--collateral-token <symbol>` | Collateral token, such as ETH. |
+| `--borrow-amount <amount>` | Amount to borrow; 0 to only add collateral. |
+| `--borrow-token <symbol>` | Token to borrow, such as USDC. |
+| `--use-supplied` | Take the collateral out of the tokens you have supplied to this pool, not the wallet. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Health factor = collateral value × the pair's max LTV / debt value.
+Below 1.0 Vesu can liquidate the position.
+A loan that would start at or below that is refused.
+
+Examples:
+  $ starkfi lend-borrow -p Prime --collateral-amount 0.5 --collateral-token ETH \
+      --borrow-amount 300 --borrow-token USDC --simulate
+  $ starkfi lend-borrow -p Prime --collateral-amount 5000 --collateral-token STRK \
+      --borrow-amount 100 --borrow-token USDC --use-supplied
+```
+
+### lend-repay
+
+Repay a loan from a Vesu pool.
+
+```bash
+starkfi lend-repay <amount> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount, or "max" for all debt with its interest. |
+
+| Option | Description |
+| --- | --- |
+| `-p, --pool <name\|address>` | Pool name, such as Prime, or its address. |
+| `-t, --token <symbol>` | Borrowed token, such as USDC. |
+| `--collateral-token <symbol>` | Collateral of the loan, such as ETH. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+The collateral stays in the pool. lend-close repays everything and takes it out.
+
+Examples:
+  $ starkfi lend-repay 500 -p Prime -t USDC --collateral-token ETH
+  $ starkfi lend-repay max -p Prime -t USDT --collateral-token STRK --simulate
+```
+
+### lend-close
+
+Repay all debt of a loan and take out all its collateral at once.
+
+```bash
+starkfi lend-close [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `-p, --pool <name\|address>` | Pool name, such as Prime, or its address. |
+| `--collateral-token <symbol>` | Collateral of the loan, such as ETH. |
+| `--borrow-token <symbol>` | Borrowed token, such as USDC. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+The wallet must hold the debt. A loan that is already repaid needs nothing.
+
+Examples:
+  $ starkfi lend-close -p Prime --collateral-token ETH --borrow-token USDC --simulate
+```
+
+### lend-status
+
+Show supplied tokens and loans on Vesu.
+
+```bash
+starkfi lend-status [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `-p, --pool <name\|address>` | Only this pool. |
+| `--collateral-token <symbol>` | Only this supplied or collateral token. |
+| `--borrow-token <symbol>` | Only loans of this token. |
+| `-a, --address <address>` | Another account; needs no login. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Health factor = collateral value × the pair's max LTV / debt value.
+Below 1.0 Vesu can liquidate the position.
+
+Examples:
+  $ starkfi lend-status
+  $ starkfi lend-status -p Prime --collateral-token ETH --borrow-token USDC
+  $ starkfi lend-status --address 0x04a3... --json
+```
+
+### lend-monitor
+
+Check loans for liquidation risk; exits with 1 when one is at risk.
+
+```bash
+starkfi lend-monitor [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `-p, --pool <name\|address>` | Only this pool. |
+| `--collateral-token <symbol>` | Only this collateral token. |
+| `--borrow-token <symbol>` | Only loans of this token. |
+| `--warning-threshold <number>` | Health factor that needs attention. Default: `1.3`. |
+| `-a, --address <address>` | Another account; needs no login. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Health factor = collateral value × the pair's max LTV / debt value.
+Below 1.0 Vesu can liquidate the position.
+
+Exit code: 0 when every loan is above the threshold, or there is none; 1 when a loan is at
+or below it, or Vesu's prices for it are out of date. A check that fails never exits with 0
+either, so a cron job can alert on the exit code alone.
+
+Examples:
+  $ starkfi lend-monitor
+  $ starkfi lend-monitor --address 0x04a3... --warning-threshold 1.5
+  $ starkfi lend-monitor > /tmp/loans.txt || mail -s "Vesu loan at risk" me < /tmp/loans.txt
+```
+
+### lend-auto
+
+Raise the health factor of a loan with a repayment or more collateral.
+
+```bash
+starkfi lend-auto [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `-p, --pool <name\|address>` | Pool name, such as Prime, or its address. |
+| `--collateral-token <symbol>` | Collateral of the loan, such as ETH. |
+| `--borrow-token <symbol>` | Borrowed token, such as USDC. |
+| `--strategy <name>` | repay, add-collateral, or auto: repay if the wallet can, else add collateral. Default: `auto`. |
+| `--target-hf <number>` | Health factor to reach. Default: `1.3`. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Health factor = collateral value × the pair's max LTV / debt value.
+Below 1.0 Vesu can liquidate the position.
+It uses the least amount that reaches the target.
+
+Examples:
+  $ starkfi lend-auto -p Prime --collateral-token ETH --borrow-token USDC --simulate
+  $ starkfi lend-auto -p Prime --collateral-token ETH --borrow-token USDC \
+      --strategy repay --target-hf 1.5
+```
+
+## Recurring buys
+
+### dca-preview
+
+Quote one cycle of a recurring buy at the current price.
+
+```bash
+starkfi dca-preview <amount> <sell_token> <buy_token> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount to sell per cycle. |
+| `sell_token` | Token to sell, such as STRK. |
+| `buy_token` | Token to buy, such as USDC. |
+
+| Option | Description |
+| --- | --- |
+| `--provider <name>` | avnu or ekubo (default: avnu). |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi dca-preview 10 STRK USDC
+  $ starkfi dca-preview 100 STRK ETH --provider ekubo --json
+```
+
+### dca-create
+
+Buy a token at regular intervals.
+
+```bash
+starkfi dca-create <amount> <sell_token> <buy_token> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Total to sell; a multiple of the amount per cycle. |
+| `sell_token` | Token to sell, such as STRK. |
+| `buy_token` | Token to buy, such as USDC. |
+
+| Option | Description |
+| --- | --- |
+| `--per-cycle <amount>` | Amount to sell per cycle. |
+| `--frequency <duration>` | Time between cycles: PT1H (hourly), P1D (daily), P1W (weekly), ... Default: `P1D`. |
+| `--provider <name>` | avnu or ekubo (default: avnu). |
+| `--max-price-impact <percent>` | Refuse an order whose cycles lose this much of their value or more (default: 15). |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Providers:
+  avnu   Buys once per cycle, 2 to 1000 times, every hour (PT1H) to every 30 days (P30D).
+         The tokens stay in your wallet until each purchase.
+  ekubo  Takes the total now and sells it evenly over cycles x frequency; any frequency.
+         Bought tokens stay in the order until you collect them with dca-cancel.
+
+Examples:
+  $ starkfi dca-create 100 STRK USDC --per-cycle 10
+  $ starkfi dca-create 1200 USDC ETH --per-cycle 100 --frequency P1W --simulate
+```
+
+### dca-list
+
+List recurring buys.
+
+```bash
+starkfi dca-list [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--status <status>` | Only ACTIVE, CLOSED or INDEXING orders. |
+| `--provider <name>` | avnu or ekubo (default: both). |
+| `--page <number>` | Page, starting at 0. Default: `0`. |
+| `--size <number>` | Orders per page and provider, up to 25. Default: `20`. |
+| `-a, --address <address>` | Another account; needs no login. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Status:
+  ACTIVE    Still buying
+  ENDED     Over, but the bought tokens wait in the order; collect them with dca-cancel
+  CLOSED    Completed or cancelled
+  INDEXING  Just created
+
+Ekubo orders have no cycles; that column shows the fee of their pool instead.
+
+Examples:
+  $ starkfi dca-list
+  $ starkfi dca-list --status ACTIVE --provider avnu --json
+```
+
+### dca-cancel
+
+Cancel a recurring buy; at Ekubo this also pays out what it holds.
+
+```bash
+starkfi dca-cancel <order_id> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `order_id` | ID from dca-list, or the order address (AVNU). |
+
+| Option | Description |
+| --- | --- |
+| `--provider <name>` | avnu or ekubo (default: told by the ID). |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi dca-cancel 8c0d0035-da51-4c92-9700-72bf0c5bdaed
+  $ starkfi dca-cancel 0x04f8... --simulate
+  $ starkfi dca-cancel 2292471
+```
+
+## Vaults
+
+### lst-position
+
+Show liquid staking tokens (LSTs) held at Endur and their value.
+
+```bash
+starkfi lst-position [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `-a, --asset <symbol>` | Only this asset, such as STRK or WBTC. |
+| `--address <address>` | Another account; needs no login. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi lst-position
+  $ starkfi lst-position -a WBTC --json
+```
+
+### lst-stats
+
+Show yield and size of Endur liquid staking.
+
+```bash
+starkfi lst-stats [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `-a, --asset <symbol>` | Only this asset, such as STRK or WBTC. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi lst-stats
+  $ starkfi lst-stats -a WBTC --json
+```
+
+### lst-stake
+
+Stake with Endur and receive a liquid staking token, such as xSTRK.
+
+```bash
+starkfi lst-stake <amount> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount of the asset, or "max". |
+
+| Option | Description |
+| --- | --- |
+| `-a, --asset <symbol>` | Asset, such as STRK or WBTC. Default: `STRK`. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi lst-stake 100 --simulate
+  $ starkfi lst-stake 0.5 -a WBTC
+```
+
+### lst-redeem
+
+Request the asset back for LST shares; Endur pays out later.
+
+```bash
+starkfi lst-redeem <amount> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount of LST shares, such as xSTRK, or "max". |
+
+| Option | Description |
+| --- | --- |
+| `-a, --asset <symbol>` | Asset, such as STRK or WBTC. Default: `STRK`. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+The shares are given up at once. The asset follows when Endur pays the withdrawal
+request; see 'starkfi lst-withdrawals'. To get the asset at once, sell the shares
+with 'starkfi trade', at the market price.
+
+Examples:
+  $ starkfi lst-redeem 50 --simulate
+  $ starkfi lst-redeem 0.25 -a WBTC
+```
+
+### lst-exit-all
+
+Request the asset back for all LST shares; Endur pays out later.
+
+```bash
+starkfi lst-exit-all [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `-a, --asset <symbol>` | Asset, such as STRK or WBTC. Default: `STRK`. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi lst-exit-all --simulate
+  $ starkfi lst-exit-all -a WBTC
+```
+
+### lst-withdrawals
+
+List LST redemptions that Endur has not paid out yet.
+
+```bash
+starkfi lst-withdrawals [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `-a, --asset <symbol>` | Only this asset, such as STRK or WBTC. |
+| `--address <address>` | Another account; needs no login. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Endur normally pays requests out by itself, and they disappear from this list. Collect
+one that is claimable but unpaid with 'starkfi lst-claim'.
+
+Examples:
+  $ starkfi lst-withdrawals
+  $ starkfi lst-withdrawals -a STRK --json
+```
+
+### lst-claim
+
+Collect LST redemptions that are ready but not paid out.
+
+```bash
+starkfi lst-claim [request-id] [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `request-id` | One request from lst-withdrawals; default: all that are ready. |
+
+| Option | Description |
+| --- | --- |
+| `-a, --asset <symbol>` | Asset, such as STRK or WBTC. Default: `STRK`. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi lst-claim --simulate
+  $ starkfi lst-claim 10809
+  $ starkfi lst-claim -a WBTC
+```
+
+### troves-list
+
+List Troves vault strategies with yield, size and risk.
+
+```bash
+starkfi troves-list [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Risk is Troves' own rating; higher is riskier. Deposits are closed when Troves takes
+none, or when this version of StarkFi does not know the strategy's vault.
+
+Examples:
+  $ starkfi troves-list
+  $ starkfi troves-list --json
+```
+
+### troves-position
+
+Show positions in Troves strategies.
+
+```bash
+starkfi troves-position [strategy-id] [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `strategy-id` | Only this strategy; default: all of them. |
+
+| Option | Description |
+| --- | --- |
+| `-a, --address <address>` | Another account; needs no login. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Examples:
+  $ starkfi troves-position
+  $ starkfi troves-position ekubo_cl_strketh --json
+```
+
+### troves-deposit
+
+Deposit into a Troves strategy.
+
+```bash
+starkfi troves-deposit <amount> <strategy-id> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount, or "max". |
+| `strategy-id` | Strategy, as listed by troves-list. |
+
+| Option | Description |
+| --- | --- |
+| `-t, --token <symbol>` | Token to deposit (default: STRK). |
+| `--amount2 <amount>` | Amount of the second token, for strategies with two. |
+| `--token2 <symbol>` | Second token, for strategies with two. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+A strategy with two tokens takes them in its current ratio, up to the amounts given.
+
+Examples:
+  $ starkfi troves-deposit 100 evergreen_strk --simulate
+  $ starkfi troves-deposit 0.5 ekubo_cl_strketh -t ETH --amount2 100 --token2 STRK
+```
+
+### troves-withdraw
+
+Withdraw from a Troves strategy.
+
+```bash
+starkfi troves-withdraw <amount> <strategy-id> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount of the token, not of shares, or "max" for everything. |
+| `strategy-id` | Strategy, as shown by troves-position. |
+
+| Option | Description |
+| --- | --- |
+| `-t, --token <symbol>` | Token to withdraw (default: STRK). |
+| `--amount2 <amount>` | Amount of the second token, for strategies with two. |
+| `--token2 <symbol>` | Second token, for strategies with two. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Strategies marked Deprecated still allow withdrawals. Some strategies pay out later;
+the result says so.
+
+Examples:
+  $ starkfi troves-withdraw max evergreen_strk --simulate
+  $ starkfi troves-withdraw 0.25 ekubo_cl_strketh -t ETH --amount2 50 --token2 STRK
+```
+
+## Confidential transfers
+
+### conf-setup
+
+Store your Tongo key, encrypted, for confidential transfers.
+
+```bash
+starkfi conf-setup [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--generate` | Create a new key. |
+| `--key-stdin` | Read the key from standard input. |
+| `--contract <address>` | Tongo v1 contract (default: the one for USDC). |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Without --generate or --key-stdin the key is asked for without showing it. If a key is
+stored already it is kept: a key that an earlier version stored unencrypted is encrypted,
+and --contract changes the contract it is used with.
+
+The key controls your confidential balance and nobody can restore it: back up the file
+and the password. STARKFI_TONGO_KEY, if set, is used instead of the file.
+
+Each Tongo contract holds one token. Contracts for other tokens are listed under v1 at
+https://docs.tongo.cash/protocol/contracts.html
+
+Examples:
+  $ starkfi conf-setup --generate
+  $ pass show tongo/key | starkfi conf-setup --key-stdin
+```
+
+### conf-balance
+
+Show your confidential balance, decrypted on this machine.
+
+```bash
+starkfi conf-balance [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Example:
+  $ starkfi conf-balance --json
+```
+
+### conf-fund
+
+Move public tokens into your confidential balance.
+
+```bash
+starkfi conf-fund <amount> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount, or "max". |
+
+| Option | Description |
+| --- | --- |
+| `--token <symbol>` | Fail unless your Tongo contract holds this token. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+The amount is public; only later transfers hide it.
+
+Examples:
+  $ starkfi conf-fund 100
+  $ starkfi conf-fund 50 --token USDC --simulate
+```
+
+### conf-transfer
+
+Send tokens to another Tongo account without revealing the amount.
+
+```bash
+starkfi conf-transfer <amount> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount, or "max". |
+
+| Option | Description |
+| --- | --- |
+| `--recipient <address>` | Recipient's Tongo address (not a Starknet address). |
+| `--recipient-x <x>` | Recipient's public key, x coordinate. |
+| `--recipient-y <y>` | Recipient's public key, y coordinate. |
+| `--token <symbol>` | Fail unless your Tongo contract holds this token. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Name the recipient by --recipient, or by both coordinates. They must use the same Tongo
+contract, and see their address with 'starkfi conf-balance'.
+
+Example:
+  $ starkfi conf-transfer 50 --recipient ttow72yFrUNWPjLtiaMCdsWHmxxJdEaS5uziZBUxTqju
+```
+
+### conf-withdraw
+
+Turn confidential balance back into public tokens.
+
+```bash
+starkfi conf-withdraw <amount> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `amount` | Amount, or "max". |
+
+| Option | Description |
+| --- | --- |
+| `--to <address>` | Starknet address to pay (default: your account). |
+| `--token <symbol>` | Fail unless your Tongo contract holds this token. |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+The amount and the receiving address are public.
+
+Examples:
+  $ starkfi conf-withdraw 100
+  $ starkfi conf-withdraw 50 --to 0x04a3... --simulate
+```
+
+### conf-ragequit
+
+Withdraw the entire spendable confidential balance.
+
+```bash
+starkfi conf-ragequit [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--to <address>` | Starknet address to pay (default: your account). |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+A pending balance is not included; run 'starkfi conf-rollover' first.
+
+Example:
+  $ starkfi conf-ragequit --simulate
+```
+
+### conf-rollover
+
+Make received confidential transfers spendable.
+
+```bash
+starkfi conf-rollover [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--simulate` | Show the outcome and the fee without sending anything. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Example:
+  $ starkfi conf-rollover
+```
+
+## Settings and system
+
+### config list
+
+Show the settings in effect.
+
+```bash
+starkfi config list [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+### config set-network
+
+Choose the default network.
+
+```bash
+starkfi config set-network <network> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `network` | mainnet or sepolia. |
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+### config set-rpc
+
+Use your own Starknet RPC endpoint.
+
+```bash
+starkfi config set-rpc <url> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `url` | Endpoint URL, or "default" for the public endpoints. |
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+```text
+StarkFi checks what a transaction does by simulating it on this endpoint, so use
+one you trust.
+
+Examples:
+  $ starkfi config set-rpc https://starknet-mainnet.g.alchemy.com/starknet/version/rpc/v0_10/<key>
+  $ starkfi config set-rpc default
+```
+
+### config get-rpc
+
+Show the RPC endpoint in full.
+
+```bash
+starkfi config get-rpc [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+### config set-gas-token
+
+Choose the token that pays network fees.
+
+```bash
+starkfi config set-gas-token <token> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `token` | STRK, ETH, USDC, ..., "direct", or "default". |
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Fees are paid through the AVNU paymaster, in STRK by default. "direct" pays in
+STRK without a paymaster; the account must then hold STRK.
+
+Examples:
+  $ starkfi config set-gas-token USDC
+  $ starkfi config set-gas-token direct
+  $ starkfi config set-gas-token default
+```
+
+### config set-gasfree
+
+Let a sponsor pay network fees.
+
+```bash
+starkfi config set-gasfree <mode> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `mode` | on or off. |
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+```text
+The sponsor is the operator of your auth server. With a wallet on this machine it
+is the owner of the AVNU paymaster key in AVNU_PAYMASTER_API_KEY.
+```
+
+### config reset
+
+Restore all settings to their defaults.
+
+```bash
+starkfi config reset [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+### limits show
+
+Show the limits in effect.
+
+```bash
+starkfi limits show [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+### limits set
+
+Set or change limits.
+
+```bash
+starkfi limits set [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--per-tx <usd>` | Most one transaction may spend, or "none". |
+| `--daily <usd>` | Most all transactions may spend in 24 hours, or "none". |
+| `--approval-above <usd>` | Ask you in person above this value, or "none". |
+| `--allow-recipient <address...>` | Allow sending to this address, and only to listed ones. |
+| `--remove-recipient <address...>` | Take an address off the list. |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Limits apply to every transaction from the CLI and the MCP server. Loosening them
+asks for confirmation in a terminal. They can also be set for one MCP client with
+STARKFI_MAX_TX_USD, STARKFI_MAX_DAILY_USD, STARKFI_APPROVAL_ABOVE_USD and
+STARKFI_ALLOWED_RECIPIENTS; the stricter value wins.
+
+They guard against mistakes and misled agents. They cannot stop a program that
+can edit your files.
+
+Examples:
+  $ starkfi limits set --per-tx 100 --daily 500
+  $ starkfi limits set --approval-above 50
+  $ starkfi limits set --allow-recipient 0x04a3...
+```
+
+### limits clear
+
+Remove all limits stored on this machine.
+
+```bash
+starkfi limits clear [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+### status
+
+Check the wallet, the auth server and the swap API.
+
+```bash
+starkfi status [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+### tx-status
+
+Check whether a transaction succeeded.
+
+```bash
+starkfi tx-status <hash> [options]
+```
+
+| Argument | Description |
+| --- | --- |
+| `hash` | Transaction hash. |
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the result as one JSON document. |
+
+```text
+Example:
+  $ starkfi tx-status 0x056b...
+```
+
+### mcp-start
+
+Start the MCP server for AI agents (stdio).
+
+```bash
+starkfi mcp-start [options]
+```
+
+| Option | Description |
+| --- | --- |
+| `--read-only` | Leave out every tool that sends transactions or changes settings. |
+| `--toolsets <names>` | Only these tools: wallet,trade,staking,lending,dca,confidential,troves,lst. |
+
+```text
+Add it to an MCP client such as Claude or Cursor:
+
+  {
+    "mcpServers": {
+      "starkfi": { "command": "npx", "args": ["-y", "starkfi@latest", "mcp-start"] }
+    }
+  }
+
+STARKFI_MCP_READ_ONLY=true and STARKFI_MCP_TOOLSETS do the same as the options.
+Set spending limits with 'starkfi limits set' before you let an agent trade.
+```

@@ -1,160 +1,110 @@
 ---
-title: Staking Commands
-description: Stake, unstake, claim rewards, and browse validators — STRK, WBTC, tBTC, SolvBTC, LBTC
+title: Staking
+description: Stake STRK or BTC tokens with a Starknet validator, and take them out again
 ---
 
-> **Prerequisite:** All staking commands require an active authenticated session. Run `starkfi auth login` first.
+Validators run Starknet. You can delegate tokens to one of them and earn a share of its rewards, less the validator's commission. The tokens stay in a staking contract, not with the validator.
 
-## Typical Flow
+**Staked tokens are locked.** Taking them back needs two transactions with a wait of 7 days between them. If you may need the funds sooner, look at [liquid staking](/docs/cli/lst).
 
-```
-1. starkfi validators        →  Browse available validators
-2. starkfi pools karnot      →  View pools for a validator
-3. starkfi stake 100 -v karnot  →  Stake tokens
-4. starkfi stake-status      →  View staking dashboard
-5. starkfi rewards --compound -v karnot  →  Compound rewards
-```
-
----
-
-## validators
-
-Lists all available Starknet staking validators.
+## Choose a validator
 
 ```bash
 starkfi validators
-starkfi validators --json
 ```
 
-Shows validator name and staker address for the current network.
-
----
-
-## pools
-
-Lists staking pools for a specific validator.
-
-```bash
-starkfi pools <validator>
+```text
+  Validator             Commission  Tokens                                    Staker
+  ────────────────────  ──────────  ────────────────────────────────────────  ───────────
+  Karnot                5%          STRK, WBTC, tBTC, SolvBTC, LBTC, strkBTC  0x0725…220e
+  Ready (prev. Argent)  10%         STRK, WBTC, tBTC, SolvBTC, LBTC           0x00d3…0ee7
+  Binance               5%          STRK                                      0x0785…6aae
+  ...
 ```
 
-Accepts a validator name (e.g., `karnot`) or staker address. Supports partial matches. Shows pool address, token, amount, and commission.
+Commission is the part of your rewards that the validator keeps. Each token has a pool of its own; `starkfi pools karnot` shows how much is delegated in each.
 
-**Examples:**
+The list holds the validators StarkFi knows by name. You can use any other by its staker address.
 
-```bash
-starkfi pools karnot
-starkfi pools fibrous --json
-```
-
----
-
-## stake
-
-Stakes tokens with a validator.
+## Stake
 
 ```bash
-starkfi stake <amount> -v <validator> [flags]
-```
-
-**Flags:**
-
-| Flag                     | Default | Description                      |
-| ------------------------ | ------- | -------------------------------- |
-| `-v, --validator <name>` | —       | Validator name (auto-finds pool) |
-| `-p, --pool <address>`   | —       | Pool contract address (direct)   |
-| `-t, --token <symbol>`   | `STRK`  | Token to stake                   |
-| `--simulate`             | `false` | Estimate fees without executing  |
-| `--json`                 | `false` | Output raw JSON                  |
-
-You must provide either `--validator` or `--pool`.
-
-**Supported tokens:** STRK, WBTC, tBTC, SolvBTC, LBTC
-
-**Examples:**
-
-```bash
+starkfi stake 100 -v karnot --simulate
 starkfi stake 100 -v karnot
-starkfi stake 50 -v fibrous --simulate
-starkfi stake 10 -p 0x04a3... -t STRK
 ```
 
----
+```text
+✔ Simulation passed; nothing was sent
+  Amount              100 STRK
+  Validator           Karnot
+  Pool                0x07d6...a104
+  Commission percent  5
+  ...
+  Balance changes     -100 STRK
+  Estimated fee       0.167031030529951488 STRK
+  Estimated fee USD   <$0.01
+  Note                Getting the stake back takes two steps, with a wait of 7 days between them.
+```
 
-## stake-status
+For a BTC token, add `--token`: `starkfi stake 0.01 -v karnot -t WBTC`.
 
-Shows a consolidated staking dashboard across all validators and pools.
+If several validators match the name, StarkFi lists them and stakes nothing. Use the full name or the staker address.
+
+## See your stake
 
 ```bash
-starkfi stake-status [validator]
-starkfi stake-status --json
+starkfi stake-status
 ```
 
-Optionally filter by validator name. Shows staked amount, pending rewards, total value, and commission for each pool.
+```text
+  Validator                 Staked             Rewards        Commission    Pool
+  ────────────────────────  ─────────────────  ─────────────  ────────────  ───────────
+  Karnot                    10374.926881 STRK  2.516587 STRK  5%            0x07d6…a104
+  AVNU                      0.113717 STRK      0.001668 STRK  10%           0x0362…475d
+  Nansen                    <0.000001 STRK     0 STRK         left staking  0x03bd…bd60
+  ...
+```
 
-When an exit intent is active, additional **Unpooling** and **Cooldown** columns appear automatically showing the pending withdrawal amount and the date when the cooldown period ends.
+This checks the validators in `starkfi validators`, including those that have left. If you staked with another one, name its staker address: `starkfi stake-status 0x0725...`.
 
----
+## Collect rewards
 
-## rewards
-
-Claims or compounds staking rewards.
+Rewards are paid in STRK, in BTC pools too. They wait in the pool until you take them:
 
 ```bash
-# Claim rewards (withdraw to wallet)
-starkfi rewards --claim -v <validator>
-
-# Compound rewards (restake automatically)
-starkfi rewards --compound -v <validator>
+starkfi rewards --claim -v karnot       # to your wallet
+starkfi rewards --compound -v karnot    # add them to the stake
 ```
 
-**Flags:**
+Compounding locks the rewards like the rest of the stake. It only works in STRK pools. Compare the fee with the rewards first, with `--simulate`: small rewards are not worth a transaction every day.
 
-| Flag                     | Description                      |
-| ------------------------ | -------------------------------- |
-| `--claim`                | Withdraw rewards to wallet       |
-| `--compound`             | Claim and immediately restake    |
-| `-v, --validator <name>` | Validator name (auto-finds pool) |
-| `-p, --pool <address>`   | Pool address (direct)            |
-| `-t, --token <symbol>`   | Token symbol (default: `STRK`)   |
-| `--simulate`             | Estimate fees without executing  |
+If your stake names another account as its reward address, claimed rewards go there. StarkFi tells you when that is the case.
 
-You must provide either `--validator` or `--pool`, and either `--claim` or `--compound`.
+## Take the stake back
 
-> **Tip:** `--compound` is more gas-efficient than claiming and re-staking separately.
-
----
-
-## unstake
-
-Begins or finalizes the unstaking process. Unstaking is a **two-step process** with a cooldown period:
+First announce how much you want back:
 
 ```bash
-# Step 1 — Create exit intent
-starkfi unstake intent -v <validator> -a <amount>
-
-# Step 2 — Finalize exit (after cooldown)
-starkfi unstake exit -v <validator>
+starkfi unstake intent -v karnot -a 100
 ```
 
-**Arguments:**
+```text
+  Note  The tokens are not in your wallet yet. They can be withdrawn after 7 days, around 2026-12-30T00:37Z, with the exit step.
+```
 
-| Argument | Description                                               |
-| -------- | --------------------------------------------------------- |
-| `action` | `intent` to start exit, `exit` to complete after cooldown |
+The amount leaves your stake at once and is no longer staked during the wait. `starkfi stake-status` shows when it ends. Then collect the tokens:
 
-**Flags:**
+```bash
+starkfi unstake exit -v karnot
+```
 
-| Flag                     | Description                               |
-| ------------------------ | ----------------------------------------- |
-| `-v, --validator <name>` | Validator name (auto-finds pool)          |
-| `-p, --pool <address>`   | Pool contract address (direct)            |
-| `-a, --amount <value>`   | Amount to unstake (required for `intent`) |
-| `-t, --token <symbol>`   | Token symbol (default: `STRK`)            |
-| `--simulate`             | Estimate fees without executing           |
+Nothing is paid out by itself: without the second step the tokens stay in the pool.
 
-> **Note:** There is a cooldown period between `intent` and `exit`. Run `stake-status` to track unpooling amounts and cooldown end dates.
+- You can have one request per pool. StarkFi refuses a second one, because it would replace the first and start the wait again.
+- `exit` pays out everything you announced and takes no amount. Before the date it fails with `EXIT_NOT_READY`.
 
----
+## When a validator leaves
 
-> **MCP equivalent:** [Staking Tools](/docs/mcp/tools-staking) — `list_validators`, `list_pools`, `stake_tokens`, `unstake_tokens`, `claim_rewards`, `compound_rewards`
+A validator can stop staking. Its pools then earn no more rewards and take no new stake, and `stake-status` shows `left staking`. Take your tokens out with the same two steps; there is no waiting period in this case.
+
+Options: [`stake`](/docs/cli/reference#stake), [`unstake`](/docs/cli/reference#unstake), [`rewards`](/docs/cli/reference#rewards), [`stake-status`](/docs/cli/reference#stake-status). For agents: [staking tools](/docs/mcp/tools-staking).

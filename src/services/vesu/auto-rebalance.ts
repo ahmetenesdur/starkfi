@@ -1,193 +1,169 @@
-import { Amount, fromAddress, type ChainId, type LendingActionInput } from "starkzap";
-import type { StarkZapWallet } from "../starkzap/client.js";
-import type { TxResult } from "../../lib/types.js";
-import type { SimulationResult } from "../simulate/simulate.js";
+import { Amount, type TxBuilder } from "starkzap";
+import { formatAmount } from "../../lib/amounts.js";
+import { ErrorCode, StarkfiError } from "../../lib/errors.js";
+import { parseChoice, parseNumber } from "../../lib/validation.js";
+import { parseSpend } from "../tokens/balances.js";
 import { resolveToken } from "../tokens/tokens.js";
-import { resolvePoolAddress } from "./pools.js";
-import { repay, addCollateral, readPosition } from "./lending.js";
-import { DEFAULT_WARNING_THRESHOLD, UNBOUNDED_HEALTH_FACTOR } from "./health.js";
+import type { Operation, TokenAmount } from "../tx/operation.js";
+import type { WalletContext } from "../wallet/context.js";
+import { DEFAULT_WARNING_THRESHOLD, presentHealth } from "./health.js";
+import {
+	assertAboveMinimum,
+	buildRepayment,
+	compareHealth,
+	openPair,
+	pairName,
+	parseRepayment,
+	type LendingPair,
+} from "./pair.js";
+import { requireVerifiedPool, resolveLendingPool } from "./pools.js";
 import {
 	addCollateralAmountForTarget,
-	assertProjectedHealth,
 	fixedHealthFactor,
-	fixedHealthFactorToNumber,
 	repayAmountForTarget,
 	toFixedHealthFactor,
+	valuePosition,
+	type PositionValues,
 } from "./rebalance-math.js";
-import { ErrorCode, StarkfiError } from "../../lib/errors.js";
 
-export type RebalanceStrategy = "repay" | "add-collateral" | "auto";
+const STRATEGIES = ["auto", "repay", "add-collateral"] as const;
 
-export interface LendingRebalanceParams {
-	pool: string;
-	collateralToken: string;
-	debtToken: string;
-	strategy: RebalanceStrategy;
-	targetHealthFactor?: number;
-	simulate?: boolean;
+interface Adjustment {
+	kind: Exclude<(typeof STRATEGIES)[number], "auto">;
+	amount: Amount;
+	builder: TxBuilder;
+	spends: TokenAmount[];
+	after: PositionValues;
 }
 
-export interface LendingRebalanceResult {
-	action: "repay" | "add-collateral";
-	amount: string;
-	token: string;
-	previousHealthFactor: number;
-	estimatedNewHealthFactor: number;
-	txHash?: string;
-	explorerUrl?: string;
-	simulation?: SimulationResult;
-}
+/**
+ * Brings a position back to a health factor with the least that is needed: a repayment,
+ * more collateral, or ("auto") the first of the two that the wallet can pay for.
+ */
+export async function prepareLendAuto(
+	ctx: WalletContext,
+	input: {
+		pool: string;
+		collateralToken: string;
+		borrowToken: string;
+		strategy?: string;
+		targetHealthFactor?: string | number;
+	}
+): Promise<Operation> {
+	const strategy = parseChoice(input.strategy ?? "auto", STRATEGIES, "strategy");
+	const target = parseNumber(
+		input.targetHealthFactor ?? DEFAULT_WARNING_THRESHOLD,
+		"target health factor",
+		{ min: 1.01 }
+	);
+	const collateralToken = resolveToken(input.collateralToken, ctx.chainId);
+	const debtToken = resolveToken(input.borrowToken, ctx.chainId);
+	const pool = await resolveLendingPool(ctx, input.pool);
+	const pair = await openPair(ctx, pool, collateralToken, debtToken);
+	const { state } = pair;
 
-export async function autoRebalanceLending(
-	wallet: StarkZapWallet,
-	params: LendingRebalanceParams,
-	chainId?: ChainId
-): Promise<LendingRebalanceResult> {
-	const targetHF = params.targetHealthFactor ?? DEFAULT_WARNING_THRESHOLD;
-	// Validate before touching the network.
-	toFixedHealthFactor(targetHF);
-
-	const pool = await resolvePoolAddress(wallet, params.pool);
-	const poolAddress = fromAddress(pool.address);
-	const collateralToken = resolveToken(params.collateralToken, chainId);
-	const debtToken = resolveToken(params.debtToken, chainId);
-
-	// One read gives token amounts and USD values from the same oracle prices,
-	// plus the pair's max LTV that defines the health factor.
-	const values = await readPosition(wallet, pool.address, collateralToken, debtToken);
-
-	if (!values) {
+	const current = fixedHealthFactor(state);
+	if (current === null) {
 		throw new StarkfiError(
 			ErrorCode.REBALANCE_FAILED,
-			`No active position for ${params.collateralToken}/${params.debtToken} in pool ${pool.name ?? pool.address}`
+			`Nothing to rebalance: the account owes no ${debtToken.symbol} against ${collateralToken.symbol} in ${pool.name}.`
+		);
+	}
+	if (current >= toFixedHealthFactor(target)) {
+		throw new StarkfiError(
+			ErrorCode.REBALANCE_FAILED,
+			`Nothing to rebalance: the ${pairName(pair)} position in ${pool.name} has a health factor of ${presentHealth(state).healthFactor}, and the target is ${target}.`
 		);
 	}
 
-	const currentFixed = fixedHealthFactor(values.collateralValue, values.debtValue, values.maxLtv);
-	const currentHF =
-		currentFixed === null ? UNBOUNDED_HEALTH_FACTOR : fixedHealthFactorToNumber(currentFixed);
-	if (currentFixed === null || currentFixed >= toFixedHealthFactor(targetHF)) {
-		throw new StarkfiError(
-			ErrorCode.REBALANCE_FAILED,
-			`Position already healthy. HF: ${currentHF.toFixed(2)}, target: ${targetHF}`
-		);
-	}
+	const { kind, amount, builder, spends, after } = await (strategy === "repay"
+		? repay(ctx, pair, target)
+		: strategy === "add-collateral"
+			? addCollateral(ctx, pair, target)
+			: firstPossible(ctx, pair, target));
+	const { details, warning } = compareHealth(state, after);
+	return {
+		action: "lend-auto",
+		builder,
+		spends,
+		details: {
+			adjustment: kind,
+			amount: formatAmount(amount),
+			pool: pool.name,
+			poolAddress: pool.id,
+			targetHealthFactor: target,
+			...details,
+		},
+		done: "Position rebalanced",
+		...(warning ? { note: warning } : {}),
+	};
+}
 
-	let action: "repay" | "add-collateral";
-	let baseAmount: bigint;
+async function repay(ctx: WalletContext, pair: LendingPair, target: number): Promise<Adjustment> {
+	const { debtToken, state } = pair;
+	const needed = Amount.fromRaw(repayAmountForTarget(state, target), debtToken);
+	const repayment = await parseRepayment(ctx, pair, needed.toUnit());
+	const { repaid, offered } = repayment;
+	const after = valuePosition(state, state.collateralAmount, state.debtAmount - repaid.toBase());
+	assertAboveMinimum(pair, after, "Repay everything instead, or add collateral.");
+	return {
+		kind: "repay",
+		amount: repaid,
+		builder: buildRepayment(ctx, pair, repayment),
+		spends: [{ token: debtToken, amount: offered }],
+		after,
+	};
+}
 
-	if (params.strategy === "repay") {
-		action = "repay";
-		baseAmount = repayAmountForTarget(values, targetHF);
-	} else if (params.strategy === "add-collateral") {
-		action = "add-collateral";
-		baseAmount = addCollateralAmountForTarget(values, targetHF);
-	} else {
-		const repayBase = repayAmountForTarget(values, targetHF);
-		const debtBalance = (await wallet.balanceOf(debtToken)).toBase();
+async function addCollateral(
+	ctx: WalletContext,
+	pair: LendingPair,
+	target: number
+): Promise<Adjustment> {
+	const { pool, collateralToken, debtToken, state } = pair;
+	await requireVerifiedPool(ctx, pool);
+	const needed = Amount.fromRaw(addCollateralAmountForTarget(state, target), collateralToken);
+	const amount = await parseSpend(ctx, needed.toUnit(), collateralToken);
+	return {
+		kind: "add-collateral",
+		amount,
+		// Vesu has one call for both sides of a position; borrowing nothing only adds collateral.
+		builder: ctx.wallet.tx().lendBorrow({
+			collateralToken,
+			debtToken,
+			amount: Amount.fromRaw(0n, debtToken),
+			collateralAmount: amount,
+			poolAddress: pool.id,
+		}),
+		spends: [{ token: collateralToken, amount }],
+		after: valuePosition(state, state.collateralAmount + amount.toBase(), state.debtAmount),
+	};
+}
 
-		if (repayBase > 0n && debtBalance >= repayBase) {
-			action = "repay";
-			baseAmount = repayBase;
-		} else {
-			const addBase = addCollateralAmountForTarget(values, targetHF);
-			const collBalance = (await wallet.balanceOf(collateralToken)).toBase();
-			if (addBase > 0n && collBalance >= addBase) {
-				action = "add-collateral";
-				baseAmount = addBase;
-			} else {
-				throw new StarkfiError(
-					ErrorCode.INSUFFICIENT_BALANCE,
-					`Insufficient balance. Need ${Amount.fromRaw(repayBase, debtToken).toUnit()} ${params.debtToken} to repay ` +
-						`or ${Amount.fromRaw(addBase, collateralToken).toUnit()} ${params.collateralToken} to add collateral.`
-				);
-			}
+/** Reasons that rule out one way of rebalancing, but not the other. */
+const RULED_OUT: ReadonlySet<ErrorCode> = new Set([
+	ErrorCode.INSUFFICIENT_BALANCE,
+	ErrorCode.LENDING_FAILED,
+	ErrorCode.REBALANCE_FAILED,
+	ErrorCode.UNSAFE_TRANSACTION,
+]);
+
+async function firstPossible(
+	ctx: WalletContext,
+	pair: LendingPair,
+	target: number
+): Promise<Adjustment> {
+	const problems: string[] = [];
+	for (const adjust of [repay, addCollateral]) {
+		try {
+			return await adjust(ctx, pair, target);
+		} catch (error) {
+			if (!(error instanceof StarkfiError && RULED_OUT.has(error.code))) throw error;
+			problems.push(error.message);
 		}
 	}
-
-	const executeToken = action === "repay" ? debtToken : collateralToken;
-	const executeSymbol = action === "repay" ? params.debtToken : params.collateralToken;
-	const amount = Amount.fromRaw(baseAmount, executeToken);
-	const amountStr = amount.toUnit();
-
-	// Quote exactly the call that will be executed: `repay` for repayments, and a
-	// zero-debt `borrow` carrying collateral for add-collateral (see addCollateral()).
-	const actionInput: LendingActionInput =
-		action === "repay"
-			? {
-					action: "repay",
-					request: { collateralToken, debtToken, amount, poolAddress },
-				}
-			: {
-					action: "borrow",
-					request: {
-						collateralToken,
-						debtToken,
-						amount: Amount.fromRaw(0n, debtToken),
-						collateralAmount: amount,
-						poolAddress,
-					},
-				};
-
-	const quote = await wallet.lending().quoteHealth({
-		action: actionInput,
-		health: { collateralToken, debtToken, poolAddress },
-	});
-
-	if (!quote.simulation.ok) {
-		throw new StarkfiError(
-			ErrorCode.SIMULATION_FAILED,
-			`Refusing to rebalance: ${action} of ${amountStr} ${executeSymbol.toUpperCase()} would fail: ${quote.simulation.reason}`
-		);
-	}
-
-	const projectedFixed = assertProjectedHealth({
-		current: quote.current,
-		projected: quote.projected,
-		maxLtv: values.maxLtv,
-		targetHealthFactor: targetHF,
-	});
-	const estimatedNewHF =
-		projectedFixed === null
-			? UNBOUNDED_HEALTH_FACTOR
-			: fixedHealthFactorToNumber(projectedFixed);
-
-	if (params.simulate) {
-		return {
-			action,
-			amount: amountStr,
-			token: executeSymbol.toUpperCase(),
-			previousHealthFactor: currentHF,
-			estimatedNewHealthFactor: estimatedNewHF,
-		};
-	}
-
-	const txResult: TxResult =
-		action === "repay"
-			? await repay(
-					wallet,
-					pool.address,
-					params.collateralToken,
-					params.debtToken,
-					amountStr,
-					chainId
-				)
-			: await addCollateral(
-					wallet,
-					pool.address,
-					params.collateralToken,
-					params.debtToken,
-					amountStr,
-					chainId
-				);
-
-	return {
-		action,
-		amount: amountStr,
-		token: executeSymbol.toUpperCase(),
-		previousHealthFactor: currentHF,
-		estimatedNewHealthFactor: estimatedNewHF,
-		txHash: txResult.hash,
-		explorerUrl: txResult.explorerUrl,
-	};
+	throw new StarkfiError(
+		ErrorCode.INSUFFICIENT_BALANCE,
+		`The ${pairName(pair)} position in ${pair.pool.name} cannot be brought to a health factor of ${target}. Repaying: ${problems[0]} Adding collateral: ${problems[1]}`
+	);
 }

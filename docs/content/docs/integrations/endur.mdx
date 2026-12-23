@@ -1,55 +1,59 @@
 ---
-title: Endur (LST)
-description: Liquid staking integration — how StarkFi connects to Endur for STRK → xSTRK
+title: Endur
+description: Liquid staking of STRK and BTC tokens
 ---
 
-## Overview
+[Endur](https://www.endur.fi) stakes your tokens and gives you a liquid staking token (LST) for them, such as xSTRK for STRK. You can trade or use this token while the stake earns. Rewards raise what each LST is worth; there is nothing to claim.
 
-[Endur](https://endur.fi) is a liquid staking protocol on Starknet. When you stake STRK through Endur, you receive **xSTRK** — a liquid staking token whose value appreciates over time as staking yield accrues.
+```bash
+starkfi lst-stats
+starkfi lst-stake 10 --simulate
+starkfi lst-position
+```
 
-Unlike delegation staking (where you claim rewards manually), **LST yield is embedded in the share price**. Your xSTRK shares increase in value automatically.
+## Getting your tokens back
 
-StarkFi integrates with Endur via the **Starkzap v3 SDK**, using native `wallet.lstStake()`, `lstRedeem()`, and `lstExitAll()` methods.
+> **Redeeming does not pay out at once.** `starkfi lst-redeem` gives up the LST and creates a withdrawal request.
 
-## How StarkFi Uses Endur
+Endur pays requests by itself as funds become free. If it does not, the contract accepts a claim from 7 days after the request, or sooner. Very small requests have stayed unpaid for months.
 
-| Operation | Starkzap API | StarkFi CLI | MCP Tool |
-| --- | --- | --- | --- |
-| Check position | `wallet.getLstPosition()` | `lst-position` | `get_lst_position` |
-| Protocol stats | `sdk.endur.getStats()` | `lst-stats` | `get_lst_stats` |
-| Stake (deposit) | `wallet.lstStake()` | `lst-stake` | `lst_stake` |
-| Redeem (partial) | `wallet.lstRedeem()` | `lst-redeem` | `lst_redeem` |
-| Exit all | `wallet.lstExitAll()` | `lst-exit-all` | `lst_exit_all` |
+```bash
+starkfi lst-withdrawals
+starkfi lst-claim
+```
 
-## Yield Model
+To get out at once, sell the LST with `starkfi trade`. You then get the market price, which can be below the value at Endur.
 
-> **⚠️ Important:** Endur LST yield is **not** a claimable reward. The xSTRK share price increases over time to reflect accumulated staking yield. To realize your yield, redeem xSTRK back to STRK — you'll receive more STRK than you originally staked.
+## Trusted for
 
-**Example:** If you stake 100 STRK and receive 100 xSTRK, after some time the exchange rate increases from 1.0 to 1.05. Your 100 xSTRK is now worth 105 STRK.
+- **Endur's contracts** hold the stake and define the exchange rate.
+- **Endur's API** supplies the APY and the size. Balances, exchange rates for your position and withdrawals come from the chain.
 
-## LST vs Delegation Staking
+## What is checked
 
-| Feature | Delegation Staking | Endur LST |
-| --- | --- | --- |
-| **Token received** | None (position tracked on-chain) | xSTRK (ERC-20, tradeable) |
-| **Yield mechanism** | Manual claim via `rewards --claim` | Automatic via share price |
-| **Liquidity** | Locked until unstake cooldown | Liquid — trade xSTRK anytime |
-| **DeFi composability** | Limited | xSTRK usable in Troves, lending, DEX |
-| **Unstaking** | 2-step process with cooldown | Instant redemption |
+StarkFi builds the calls itself, with the addresses of the vaults below. It asks the contract how many LSTs a stake gives, and refuses to sign when the simulation shows fewer. A redemption can take no more shares than you name.
 
-## Composability
+## Limits
 
-xSTRK is a standard ERC-20 token, so it can be used in other DeFi protocols:
+- An asset that Endur no longer offers for new stakes is shown as closed. The contract still accepts a stake, and StarkFi does not block it. Check `starkfi lst-stats` first; such a stake may earn nothing.
+- `lst-stats` lists the assets StarkFi supports. Endur may offer others.
+- An LST can trade below its value. That matters if you sell it or use it as collateral.
 
-- **Troves:** Deposit xSTRK into yield vault strategies for additional yield
-- **Lending:** Supply xSTRK as collateral on Vesu
-- **Trading:** Swap xSTRK on DEXs
+## Contracts and API
 
----
+| Token | Vault and token contract, mainnet |
+| --- | --- |
+| xSTRK | `0x028d709c875c0ceac3dce7065bec5328186dc89fe254527084d1689910954b0a` |
+| xWBTC | `0x06a567e68c805323525fe1649adb80b03cddf92c23d2629a6779f54192dffc13` |
+| xtBTC | `0x043a35c1425a0125ef8c171f1a75c6f31ef8648edcc8324b55ce1917db3f9b91` |
+| xLBTC | `0x07dd3c80de9fcc5545f0cb83678826819c79619ed7992cc06ff81fc67cd2efe0` |
+| xsBTC | `0x0580f3dc564a7b82f21d40d404b3842d490ae7205e6ac07b1b7af2b4a5183dc9` |
+| xstrkBTC | `0x047751b3532fabca89b0f2e35ca1cb45e5a7b11d5e3d3663dfa1f4406b45fd88` |
 
-## See Also
+API: `https://app.endur.fi/api/lst/stats`
 
-- **[LST CLI Commands](/docs/cli/lst)** — Full CLI reference
-- **[LST MCP Tools](/docs/mcp/tools-lst)** — AI agent tool reference
-- **[Staking CLI Commands](/docs/cli/staking)** — Delegation staking (alternative approach)
-- **[Starkzap SDK](/docs/integrations/starkzap)** — Core SDK documentation
+## See also
+
+- [Liquid staking commands](/docs/cli/lst)
+- [Liquid staking tools](/docs/mcp/tools-lst)
+- [Endur documentation](https://docs.endur.fi/docs)

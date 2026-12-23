@@ -1,45 +1,42 @@
 import { defineConfig, type Options } from "tsup";
 import { readFileSync } from "node:fs";
 
-const pkg = JSON.parse(readFileSync("./package.json", "utf-8")) as { version: string };
+const { version, engines } = JSON.parse(readFileSync("./package.json", "utf-8")) as {
+	version: string;
+	engines: { node: string };
+};
 
 /**
- * esbuild plugin: stub out starkzap's optional bridge peer dependencies.
+ * Optional peers of Starkzap that StarkFi does not install: bridges, the Cartridge
+ * wallet and the privacy pool. Starkzap loads each with import() on a path StarkFi
+ * never takes, so the bundle keeps those imports as they are.
  *
- * Starkzap's bridge code lazily imports @hyperlane-xyz/* and @solana/web3.js.
- * StarkFi does not use bridging and does not install them, so esbuild would
- * fail to resolve them at bundle time; the stub resolves them to an empty module.
- *
- * @fatsolutions/tongo-sdk must NOT be stubbed: it is a runtime dependency and
- * the confidential (Tongo Cash) commands construct its Account class.
- * src/bundle.test.ts builds with this config and checks the real SDK is bundled.
- *
- * Note: @cartridge/controller is NOT stubbed because starkzap uses
- * dynamic import() for it, which esbuild handles gracefully.
+ * @fatsolutions/tongo-sdk and @avnu/avnu-sdk are optional peers too, but StarkFi
+ * uses them; they must be bundled. src/bundle.test.ts checks both sides.
  */
-const stubOptionalPeers = {
-	name: "stub-optional-peers",
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	setup(build: any) {
-		const stubPackages = [
-			/^@hyperlane-xyz\/sdk$/,
-			/^@hyperlane-xyz\/registry$/,
-			/^@hyperlane-xyz\/utils$/,
-			/^@solana\/web3\.js$/,
-		];
+export const UNUSED_PEERS = [
+	"@cartridge/controller",
+	"@hyperlane-xyz/registry",
+	"@hyperlane-xyz/sdk",
+	"@hyperlane-xyz/utils",
+	"@solana/web3.js",
+	"@starkware-libs/starknet-privacy-sdk",
+];
 
-		for (const filter of stubPackages) {
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any
-			build.onResolve({ filter }, (args: any) => ({
-				path: args.path,
-				namespace: "optional-peer-stub",
-			}));
-		}
-
-		build.onLoad({ filter: /.*/, namespace: "optional-peer-stub" }, () => ({
-			contents: "export default undefined;",
+/** Leaves out large parts of dependencies that StarkFi never reaches: about 700 kB. */
+const leaveOut: NonNullable<Options["esbuildPlugins"]>[number] = {
+	name: "leave-out",
+	setup(build) {
+		// zod exports its error messages in every language. StarkFi shows English ones.
+		build.onLoad({ filter: /[\\/]zod[\\/]v4[\\/]locales[\\/]index\.js$/ }, () => ({
+			contents: 'export { default as en } from "./en.js";',
 			loader: "js",
 		}));
+		// Starkzap's bridges load all of ethers with import(). @avnu/avnu-sdk imports
+		// single functions of it, and those stay in the bundle.
+		build.onResolve({ filter: /^ethers$/ }, ({ kind }) =>
+			kind === "dynamic-import" ? { path: "ethers", external: true } : undefined
+		);
 	},
 };
 
@@ -69,13 +66,14 @@ export default defineConfig({
 	// making `npx starkfi` near-instant.
 	noExternal: [/.*/],
 
-	esbuildPlugins: [stubOptionalPeers],
+	esbuildPlugins: [leaveOut],
 
-	// Inject version at build time so the bundle doesn't need package.json.
+	// Injected at build time, so the bundle does not need package.json.
 	esbuildOptions(options) {
+		options.external = [...(options.external ?? []), ...UNUSED_PEERS];
 		options.define = {
 			...options.define,
-			STARKFI_VERSION: JSON.stringify(pkg.version),
+			STARKFI_PACKAGE: JSON.stringify({ version, engines }),
 		};
 	},
 

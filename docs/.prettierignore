@@ -1,0 +1,4 @@
+pnpm-lock.yaml
+
+# Page content is Markdown for the site, and its tables are laid out by hand.
+content/

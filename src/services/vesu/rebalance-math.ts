@@ -11,15 +11,9 @@ import { ErrorCode, StarkfiError } from "../../lib/errors.js";
  * liquidates a position exactly when it is not collateralized, i.e. when
  * `collateral_value * max_ltv < debt_value * SCALE` (`is_collateralized` in
  * vesu-v2 `src/common.cairo`, checked by `liquidate_position` in `src/pool.cairo`).
- * The same comparison is what Starkzap uses for `isCollateralized` in its
- * projected health quotes.
  *
- * Starkzap reports `collateralValue` / `debtValue` as USD on a 1e18 scale and
- * `collateralAmount` / `debtAmount` in token base units. Both come from the same
- * position read, so `value / amount` is the oracle price the pool itself used.
- * Converting a USD shortfall back into token base units therefore only needs
- * `usd * amount / value`; token decimals cancel out and never mix with the
- * 1e18 USD scale.
+ * Values are USD on a 1e18 scale, amounts are token base units. An asset's price and
+ * scale convert between the two, so token decimals never mix with the USD scale.
  */
 export interface PositionValues {
 	/** Collateral in collateral-token base units. */
@@ -34,11 +28,43 @@ export interface PositionValues {
 	maxLtv: bigint;
 }
 
-/** Scale of Vesu's `max_ltv` (and of Starkzap's USD values). */
+/** What one side of a pair is worth, as the pool's oracle and asset configuration say. */
+export interface PricedAsset {
+	/** USD per whole token, 1e18 scale. */
+	price: bigint;
+	/** Base units per whole token. */
+	scale: bigint;
+}
+
+/** A position with the prices the pool values it at. */
+export interface PricedPosition extends PositionValues {
+	collateral: PricedAsset;
+	debt: PricedAsset;
+}
+
+/** Scale of Vesu's `max_ltv`, its USD values and its prices. */
 export const LTV_SCALE = 10n ** 18n;
 
 /** Health factors are handled as fixed-point integers with 6 decimals. */
 export const HF_SCALE = 1_000_000n;
+
+/**
+ * Values a position of any size as the pool does: collateral rounded down, debt
+ * rounded up (`calculate_collateral_and_debt_value` in vesu-v2 `src/common.cairo`).
+ */
+export function valuePosition(
+	{ collateral, debt, maxLtv }: Pick<PricedPosition, "collateral" | "debt" | "maxLtv">,
+	collateralAmount: bigint,
+	debtAmount: bigint
+): PositionValues {
+	return {
+		collateralAmount,
+		debtAmount,
+		collateralValue: (collateralAmount * collateral.price) / collateral.scale,
+		debtValue: ceilDiv(debtAmount * debt.price, debt.scale),
+		maxLtv,
+	};
+}
 
 export function toFixedHealthFactor(hf: number): bigint {
 	if (!Number.isFinite(hf) || hf <= 0) {
@@ -60,137 +86,67 @@ export function fixedHealthFactorToNumber(hf: bigint): number {
  * liquidatable position always reads below 1.000000.
  * Returns null when there is no debt (health factor is unbounded).
  */
-export function fixedHealthFactor(
-	collateralValue: bigint,
-	debtValue: bigint,
-	maxLtv: bigint
-): bigint | null {
+export function fixedHealthFactor({
+	collateralValue,
+	debtValue,
+	maxLtv,
+}: Pick<PositionValues, "collateralValue" | "debtValue" | "maxLtv">): bigint | null {
 	if (debtValue <= 0n) return null;
 	return (collateralValue * maxLtv * HF_SCALE) / (debtValue * LTV_SCALE);
 }
 
-function ceilDiv(numerator: bigint, denominator: bigint): bigint {
+export function ceilDiv(numerator: bigint, denominator: bigint): bigint {
 	return (numerator + denominator - 1n) / denominator;
 }
 
 /**
- * How far the position is from the target, in units of USD(1e18) * HF_SCALE * LTV_SCALE:
+ * Most debt, in base units, that the collateral supports at a health factor:
  *
- *   debtValue * target - collateralValue * maxLtv
+ *   debtValue <= collateralValue * maxLtv / target
  *
- * Positive when the position is below the target.
+ * Rounded down, so that valuePosition(), which rounds debt up, stays at the target.
  */
-function shortfall(position: PositionValues, target: bigint): bigint {
-	return (
-		position.debtValue * target * LTV_SCALE -
-		position.collateralValue * position.maxLtv * HF_SCALE
-	);
-}
-
-/**
- * Debt-token base units to repay so that collateralValue * maxLtv / (debtValue - repaid) >= target.
- *
- *   repaidUsd = debtValue - collateralValue * maxLtv / target
- *   amount    = repaidUsd * debtAmount / debtValue          (rounded up)
- *
- * Returns 0n when the position already meets the target. Never exceeds debtAmount.
- */
-export function repayAmountForTarget(position: PositionValues, targetHealthFactor: number): bigint {
+function supportedDebt(position: PricedPosition, targetHealthFactor: number): bigint {
+	const { collateralValue, maxLtv, debt } = position;
 	const target = toFixedHealthFactor(targetHealthFactor);
-	const missing = shortfall(position, target);
-	if (missing <= 0n) return 0n;
+	const value = (collateralValue * maxLtv * HF_SCALE) / (target * LTV_SCALE);
+	return (value * debt.scale) / debt.price;
+}
 
-	if (position.debtAmount <= 0n) {
-		throw new StarkfiError(
-			ErrorCode.REBALANCE_FAILED,
-			"Cannot size a repayment: position reports a debt value but no debt amount"
-		);
-	}
+/** Least debt to repay, in base units, for the target health factor. 0n when it is met already. */
+export function repayAmountForTarget(position: PricedPosition, targetHealthFactor: number): bigint {
+	const supported = supportedDebt(position, targetHealthFactor);
+	return supported < position.debtAmount ? position.debtAmount - supported : 0n;
+}
 
-	const amount = ceilDiv(missing * position.debtAmount, position.debtValue * target * LTV_SCALE);
-	return amount > position.debtAmount ? position.debtAmount : amount;
+/** Most debt that can be added, in base units, while the health factor stays at the target. */
+export function borrowAmountForTarget(
+	position: PricedPosition,
+	targetHealthFactor: number
+): bigint {
+	const supported = supportedDebt(position, targetHealthFactor);
+	return supported > position.debtAmount ? supported - position.debtAmount : 0n;
 }
 
 /**
- * Collateral-token base units to add so that (collateralValue + added) * maxLtv / debtValue >= target.
+ * Least collateral to add, in base units, for the target health factor:
  *
- *   addedUsd = target * debtValue / maxLtv - collateralValue
- *   amount   = addedUsd * collateralAmount / collateralValue   (rounded up)
+ *   collateralValue >= debtValue * target / maxLtv
  *
- * The collateral price is implied by the existing collateral, so a position with
- * zero collateral cannot be sized this way.
+ * Rounded up, so that valuePosition(), which rounds collateral down, reaches the target.
  */
 export function addCollateralAmountForTarget(
-	position: PositionValues,
+	{ collateralAmount, debtValue, maxLtv, collateral }: PricedPosition,
 	targetHealthFactor: number
 ): bigint {
 	const target = toFixedHealthFactor(targetHealthFactor);
-	const missing = shortfall(position, target);
-	if (missing <= 0n) return 0n;
-
-	if (position.maxLtv <= 0n) {
+	if (maxLtv <= 0n) {
 		throw new StarkfiError(
 			ErrorCode.REBALANCE_FAILED,
-			"Cannot size added collateral: the pair's max LTV is 0, so collateral does not raise the health factor"
+			"Cannot size added collateral: the pair's max LTV is 0, so collateral does not raise the health factor."
 		);
 	}
-
-	if (position.collateralAmount <= 0n || position.collateralValue <= 0n) {
-		throw new StarkfiError(
-			ErrorCode.REBALANCE_FAILED,
-			"Cannot size added collateral: position has no collateral to derive a price from"
-		);
-	}
-
-	return ceilDiv(
-		missing * position.collateralAmount,
-		position.collateralValue * position.maxLtv * HF_SCALE
-	);
-}
-
-/**
- * Refuses a rebalance unless the provider's projected post-action health reaches
- * the target and is strictly better than the current health.
- * Returns the projected health factor (fixed-point, or null when no debt remains).
- */
-export function assertProjectedHealth(params: {
-	current: { collateralValue: bigint; debtValue: bigint };
-	projected: { collateralValue: bigint; debtValue: bigint } | null | undefined;
-	maxLtv: bigint;
-	targetHealthFactor: number;
-}): bigint | null {
-	const { current, projected, maxLtv, targetHealthFactor } = params;
-	const target = toFixedHealthFactor(targetHealthFactor);
-
-	if (!projected) {
-		throw new StarkfiError(
-			ErrorCode.REBALANCE_FAILED,
-			"Refusing to rebalance: the lending provider could not project the resulting health factor"
-		);
-	}
-
-	const currentHf = fixedHealthFactor(current.collateralValue, current.debtValue, maxLtv);
-	const projectedHf = fixedHealthFactor(projected.collateralValue, projected.debtValue, maxLtv);
-
-	// null = no debt left, which is both on target and an improvement.
-	if (projectedHf === null) return null;
-
-	const fmt = (hf: bigint | null) =>
-		hf === null ? "∞" : fixedHealthFactorToNumber(hf).toFixed(4);
-
-	if (currentHf !== null && projectedHf <= currentHf) {
-		throw new StarkfiError(
-			ErrorCode.REBALANCE_FAILED,
-			`Refusing to rebalance: projected health factor ${fmt(projectedHf)} does not improve on current ${fmt(currentHf)}`
-		);
-	}
-
-	if (projectedHf < target) {
-		throw new StarkfiError(
-			ErrorCode.REBALANCE_FAILED,
-			`Refusing to rebalance: projected health factor ${fmt(projectedHf)} does not reach target ${fmt(target)}`
-		);
-	}
-
-	return projectedHf;
+	const value = ceilDiv(debtValue * target * LTV_SCALE, maxLtv * HF_SCALE);
+	const needed = ceilDiv(value * collateral.scale, collateral.price);
+	return needed > collateralAmount ? needed - collateralAmount : 0n;
 }

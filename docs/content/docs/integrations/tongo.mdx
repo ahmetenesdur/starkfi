@@ -1,0 +1,68 @@
+---
+title: Tongo
+description: Confidential transfers, what they hide, and what StarkFi checks
+---
+
+[Tongo](https://docs.tongo.cash) keeps token balances encrypted on Starknet. You move tokens into a confidential account, send amounts that others cannot read, and withdraw them again. Zero-knowledge proofs show the contract that the hidden amounts are correct.
+
+```bash
+starkfi conf-setup --generate
+starkfi conf-fund 10 --simulate
+starkfi conf-balance
+```
+
+## What is hidden, and what not
+
+| | Visible to everyone |
+| --- | --- |
+| Amount of a transfer between confidential accounts | no |
+| That a transfer took place, and the accounts involved | yes |
+| Amounts you fund and withdraw | yes |
+| Your public wallet, which sends the transaction | yes |
+
+> **An auditor can read the amounts.** A Tongo contract can name an auditor whose key decrypts balances and transfers. The mainnet contracts that StarkFi supports had one when this was written. `starkfi conf-setup` tells you whether the contract you choose does.
+
+Funding and then withdrawing a similar amount can also reveal what you did.
+
+## The Tongo key
+
+Confidential accounts have a key of their own. It is not your wallet's key, and it is stored encrypted on your machine.
+
+- **Nobody can restore it.** Without it, the confidential balance is lost. Back up `confidential.json` and its password.
+- Enter it only in `starkfi conf-setup`, at the hidden prompt or with `--key-stdin`. No MCP tool takes or returns it.
+- StarkFi never replaces a stored key with another one.
+
+## Trusted for
+
+- **The Tongo contract** holds the tokens.
+- **The auditor** of the contract, to keep what it can read to itself.
+- **The Tongo SDK** creates the proofs on your machine.
+
+## What is checked
+
+- The contract has to run the code of Tongo's v1 contracts. Anyone can deploy a contract that looks the same.
+- A recipient has to be a valid public key. **A Tongo address has no checksum,** so a typing error can still give a valid address, and tokens sent there are lost. Compare the address with the recipient's.
+- The simulation shows no public tokens leaving in a confidential transfer. StarkFi counts the amount towards your spending limits anyway, and the allowlist of recipients applies.
+
+## Limits
+
+- StarkFi works with v1 contracts. Tongo's current version is v2, whose contracts it cannot use.
+- Each contract holds one token. The default is Tongo's USDC contract. `starkfi conf-setup --contract <address>` selects another.
+- Amounts go in steps that the contract sets, such as 0.01 USDC.
+- Received transfers are pending until you run `starkfi conf-rollover`.
+- `starkfi conf-ragequit` withdraws the whole balance, but not what is pending.
+
+## Contracts
+
+| Token | Address |
+| --- | --- |
+| USDC, mainnet | `0x026f79017c3c382148832c6ae50c22502e66f7a2f81ccbdb9e1377af31859d3a` |
+| USDC, Sepolia | `0x02caae365e67921979a4e5c16dd70eaa5776cfc6a9592bcb903d91933aaf2552` |
+
+Tongo [lists its contracts](https://docs.tongo.cash/protocol/contracts.html).
+
+## See also
+
+- [Confidential commands](/docs/cli/confidential)
+- [Confidential tools](/docs/mcp/tools-confidential)
+- [Auditing in Tongo's documentation](https://docs.tongo.cash/protocol/auditor.html)

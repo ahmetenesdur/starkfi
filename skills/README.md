@@ -1,104 +1,49 @@
-# StarkFi Skills
+# StarkFi skills
 
-Agent Skills for the [StarkFi](https://github.com/ahmetenesdur/starkfi) CLI — a Starknet DeFi toolkit.
+Skills are instructions for coding agents that can run shell commands, such as Claude Code. Each one tells the agent how to do one kind of task on Starknet with the [StarkFi CLI](../README.md): which commands to run, what to tell you before money moves, and what to do when something fails. They follow the [Agent Skills](https://agentskills.io) format.
 
-> 14 skills · [Full Documentation](https://docs.starkfi.app/docs/skills)
+An agent that uses MCP instead of a shell needs the [MCP server](../MCP.md), not these skills.
 
-## Available Skills
-
-| Skill                                                 | Category    | Description                                                                             |
-| ----------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------- |
-| [authenticate-wallet](./authenticate-wallet/SKILL.md) | auth        | Email OTP login, session management, wallet deploy                                      |
-| [balance](./balance/SKILL.md)                         | wallet-data | Check STRK, ETH, and ERC-20 token balances                                              |
-| [send](./send/SKILL.md)                               | transaction | Transfer tokens to a Starknet address                                                   |
-| [trade](./trade/SKILL.md)                             | transaction | Swap tokens via Fibrous (default), AVNU, or Ekubo                                       |
-| [multi-swap](./multi-swap/SKILL.md)                   | transaction | Multiple swaps in one transaction (up to 3)                                             |
-| [batch](./batch/SKILL.md)                             | transaction | Combine swap + stake + supply + send + borrow + repay + withdraw + DCA + troves in one multicall |
-| [staking](./staking/SKILL.md)                         | transaction | Delegation staking: stake, unstake, claim, compound (STRK, WBTC, tBTC, SolvBTC, LBTC)  |
-| [lst](./lst/SKILL.md)                                 | transaction | Endur liquid staking: stake STRK → xSTRK, redeem, exit-all (auto-yield via share price) |
-| [troves](./troves/SKILL.md)                           | transaction | Troves DeFi yield vaults: list strategies, deposit, withdraw, check positions            |
-| [lending](./lending/SKILL.md)                         | transaction | Vesu V2 lending: supply, borrow, repay, monitor, auto-rebalance                         |
-| [dca](./dca/SKILL.md)                                 | transaction | Dollar-Cost Averaging: create, preview, list, cancel recurring orders                   |
-| [confidential](./confidential/SKILL.md)               | transaction | Tongo Cash: fund, transfer, withdraw, ragequit, rollover (ZK privacy)                   |
-| [portfolio](./portfolio/SKILL.md)                     | wallet-data | DeFi dashboard + portfolio optimization via rebalancing                                 |
-| [config](./config/SKILL.md)                           | utility     | RPC, network, gas settings, transaction status                                          |
-
-## Installation
-
-Install with [Vercel's Skills CLI](https://skills.sh):
+## Install
 
 ```bash
 npx skills add ahmetenesdur/starkfi
+npx skills add ahmetenesdur/starkfi --skill trade    # only this one
 ```
 
-## Getting Started
+This uses the [skills CLI](https://skills.sh), which installs them for the agents it finds. You need Node.js 22.12 or later. The skills run StarkFi with `npx starkfi@latest`, so there is nothing else to install.
 
-1. Install **Node.js** (v22+).
-2. Ensure a **StarkFi Auth Server** is running (required for authentication and signing). The hosted default is currently offline: run your own from [`server/`](../server/) and set `STARKFI_API_URL` ([guide](https://docs.starkfi.app/docs/authentication#self-hosting-the-auth-server)).
-3. No manual CLI installation needed — all skills use `npx starkfi@latest`.
+## Which skill for what
 
-→ **[Installation Guide](https://docs.starkfi.app/docs/installation)** · **[Quick Start](https://docs.starkfi.app/docs/quick-start)**
+| Skill | Use it to |
+| --- | --- |
+| [authenticate-wallet](authenticate-wallet/SKILL.md) | Set up, check, switch or deploy a wallet |
+| [balance](balance/SKILL.md) | See token balances |
+| [portfolio](portfolio/SKILL.md) | See everything an account holds and owes, or rebalance the wallet |
+| [send](send/SKILL.md) | Send tokens to an address |
+| [trade](trade/SKILL.md) | Swap tokens, or get a quote |
+| [multi-swap](multi-swap/SKILL.md) | Make 2 or 3 swaps in one transaction |
+| [batch](batch/SKILL.md) | Combine different operations in one transaction |
+| [staking](staking/SKILL.md) | Stake with a validator, claim rewards, unstake |
+| [lst](lst/SKILL.md) | Stake with Endur for a token such as xSTRK, and redeem it |
+| [lending](lending/SKILL.md) | Supply and borrow on Vesu, and check loans |
+| [troves](troves/SKILL.md) | Use Troves yield vaults |
+| [dca](dca/SKILL.md) | Buy a token at regular intervals |
+| [confidential](confidential/SKILL.md) | Hold and send tokens without showing amounts |
+| [config](config/SKILL.md) | Check a transaction, set spending limits, change network and fees |
 
-## Typical Workflow
+You do not have to name a skill. Say what you want, such as "swap 100 USDC for STRK" or "is my loan safe?", and the agent picks one.
 
-```
-1. authenticate-wallet  →  Log in (required first)
-2. balance / portfolio  →  Check funds and positions
-3. trade / batch / ...  →  Execute DeFi operations
-4. config (tx-status)   →  Verify transaction
-```
+## Before you let an agent use your wallet
 
-## Trigger Examples
+1. Create the wallet yourself, in your own terminal: `npx starkfi@latest auth create`. The agent never needs to see your key or password in the chat.
+2. Set limits: `npx starkfi@latest limits set --per-tx 50 --daily 200 --approval-above 20`. An agent can tighten them; loosening asks for a confirmation in a terminal. A determined program with your shell can get around that, so the next point matters more.
+3. Use a wallet that holds only what you can afford to lose.
 
-| User says...                        | Skill triggered       |
-| ----------------------------------- | --------------------- |
-| "Log me in with my email"           | `authenticate-wallet` |
-| "How much STRK do I have?"          | `balance`             |
-| "What's in my wallet?"              | `balance`             |
-| "Send 10 USDC to 0x04a3..."         | `send`                |
-| "Swap 100 USDC for ETH"             | `trade`               |
-| "Get me the best price for ETH"     | `trade`               |
-| "Swap USDC to ETH and USDT to STRK" | `multi-swap`          |
-| "Swap ETH and then stake STRK"      | `batch`               |
-| "Withdraw from lending and swap"    | `batch`               |
-| "Repay debt and stake in one tx"    | `batch`               |
-| "Stake 1000 STRK with Karnot"       | `staking`             |
-| "Earn yield on my STRK"             | `staking`             |
-| "Liquid stake 500 STRK"             | `lst`                 |
-| "How much is my xSTRK worth?"       | `lst`                 |
-| "What's the LST exchange rate?"     | `lst`                 |
-| "Deposit 100 into Evergreen vault"  | `troves`              |
-| "Show me yield vault strategies"    | `troves`              |
-| "Withdraw from my vault"            | `troves`              |
-| "Supply 500 USDC to Prime pool"     | `lending`             |
-| "Is my position safe?"              | `lending`             |
-| "My health factor is low, fix it"   | `lending`             |
-| "Show me my portfolio"              | `portfolio`           |
-| "Rebalance to 50% ETH, 30% USDC"    | `portfolio`           |
-| "What am I worth on Starknet?"      | `portfolio`           |
-| "DCA 100 USDC into ETH daily"       | `dca`                 |
-| "Show my active DCA orders"         | `dca`                 |
-| "Cancel my recurring buy"           | `dca`                 |
-| "Set up my Tongo account"           | `confidential`        |
-| "Fund 100 USDC confidentially"      | `confidential`        |
-| "Send 50 privately"                 | `confidential`        |
-| "I'm getting rate limit errors"     | `config`              |
-| "Switch to testnet"                 | `config`              |
-| "Enable free gas mode"              | `config`              |
-| "Did my transaction go through?"    | `config`              |
+A wallet on your machine stays locked for the agent unless you put its password into the environment. [authenticate-wallet](authenticate-wallet/SKILL.md) explains how. Without it the agent can read and simulate, and you send the transactions.
 
-## Skills vs MCP Tools
+## What runs without asking you
 
-Skills are **multi-step workflow recipes** that teach AI assistants _how_ to orchestrate atomic MCP tools into real-world workflows. For example, the `trade` skill knows to check auth → check balance → simulate → execute → verify.
+The skills pre-approve only commands that read, and simulations, which send nothing. In Claude Code everything else asks for your permission first: sending a transaction, changing settings or limits, and switching wallets. The rule for a simulation matches only `npx starkfi@latest <command> --simulate ...` in exactly this order. The same command without `--simulate` does not match it.
 
-| Aspect      | Skills                                         | MCP Tools                           |
-| ----------- | ---------------------------------------------- | ----------------------------------- |
-| **Scope**   | Multi-step workflows                           | Single atomic operations            |
-| **Context** | Includes rules, error handling, related skills | Schema + parameters only            |
-| **When**    | AI coding assistants (Cursor, Antigravity)     | MCP clients (Claude, custom agents) |
-
-→ **[Skills Documentation](https://docs.starkfi.app/docs/skills)** · **[Skills Usage Guide](https://docs.starkfi.app/docs/skills/usage)** · **[MCP Tools](https://docs.starkfi.app/docs/mcp)**
-
-## License
-
-MIT
+This depends on the agent and its mode. If you let it run commands without asking, only its instructions and your limits stand between it and your funds. [SECURITY.md](https://github.com/ahmetenesdur/starkfi/blob/main/SECURITY.md) describes what limits can and cannot do.

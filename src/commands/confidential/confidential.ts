@@ -1,329 +1,204 @@
+import { text as readAll } from "node:stream/consumers";
 import type { Command } from "commander";
-import * as confService from "../../services/confidential/confidential.js";
-import { requireTongoConfig, saveTongoConfig } from "../../services/confidential/config.js";
-import { formatError } from "../../lib/format.js";
-import { outputResult, handleSimulationResult } from "../../lib/cli-helpers.js";
-import { resolveToken } from "../../services/tokens/tokens.js";
-import { Amount, fromAddress } from "starkzap";
-import { simulateTransaction } from "../../services/simulate/simulate.js";
-import { withAuthenticatedWallet } from "../../lib/command-runner.js";
+import { queryCommand, transactionCommand } from "../../cli/run.js";
+import { formatAmount } from "../../lib/amounts.js";
+import { formatFields, heading } from "../../lib/format.js";
+import { canPrompt, promptSecret } from "../../lib/prompt.js";
 
-export function registerConfSetupCommand(program: Command): void {
-	program
-		.command("conf-setup")
-		.description("Configure Tongo Cash for confidential transfers")
-		.requiredOption("--key <tongo_key>", "Tongo private key")
-		.requiredOption("--contract <address>", "Tongo contract address (0x…)")
-		.addHelpText(
-			"after",
-			"\nExamples:\n  $ starkfi conf-setup --key <TONGO_PRIVATE_KEY> --contract 0x1234…"
-		)
-		.action(async (opts) => {
-			try {
-				saveTongoConfig({ privateKey: opts.key, contractAddress: opts.contract });
-				console.log("\n  ✓ Tongo configuration saved.\n");
-			} catch (error) {
-				console.error(formatError(error));
-				process.exit(1);
+const TOKEN_OPTION = [
+	"--token <symbol>",
+	"Fail unless your Tongo contract holds this token",
+] as const;
+
+const SETUP_TITLES = {
+	created: "Tongo key created",
+	imported: "Tongo key stored",
+	encrypted: "Tongo key encrypted",
+	unchanged: "Confidential transfers are set up",
+};
+
+export function registerConfidentialCommands(program: Command): void {
+	queryCommand<[], { keyStdin?: boolean; generate?: boolean; contract?: string }>(
+		program
+			.command("conf-setup")
+			.description("Store your Tongo key, encrypted, for confidential transfers")
+			.option("--generate", "Create a new key")
+			.option("--key-stdin", "Read the key from standard input")
+			.option("--contract <address>", "Tongo v1 contract (default: the one for USDC)")
+			.addHelpText(
+				"after",
+				`
+Without --generate or --key-stdin the key is asked for without showing it. If a key is
+stored already it is kept: a key that an earlier version stored unencrypted is encrypted,
+and --contract changes the contract it is used with.
+
+The key controls your confidential balance and nobody can restore it: back up the file
+and the password. STARKFI_TONGO_KEY, if set, is used instead of the file.
+
+Each Tongo contract holds one token. Contracts for other tokens are listed under v1 at
+https://docs.tongo.cash/protocol/contracts.html
+
+Examples:
+  $ starkfi conf-setup --generate
+  $ pass show tongo/key | starkfi conf-setup --key-stdin`
+			),
+		async ({ app, options, status }) => {
+			let key: string | undefined;
+			if (options.keyStdin) key = await readAll(process.stdin);
+			else if (!options.generate && !app.hasTongoKey() && canPrompt()) {
+				key = await promptSecret("Tongo private key (hidden): ");
 			}
-		});
-}
+			status("Checking the Tongo contract...");
+			const setup = await app.setupConfidential(await app.openWallet("public"), {
+				key,
+				generate: options.generate,
+				contract: options.contract,
+			});
+			const data = {
+				address: setup.address,
+				token: setup.contract.token.symbol,
+				contract: setup.contract.address,
+				keyFile: setup.file,
+				key: setup.key,
+				audited: setup.contract.audited,
+			};
+			const { key: outcome, audited, ...fields } = data;
+			return {
+				data,
+				text: [
+					heading(SETUP_TITLES[outcome]),
+					formatFields(fields),
+					"",
+					...(outcome === "created"
+						? [
+								"  Back up the key file and remember its password. Nobody can restore them.",
+							]
+						: []),
+					"  Others send confidential transfers to the address above.",
+					...(audited
+						? ["  The contract has an auditor, who can decrypt balances and transfers."]
+						: []),
+				].join("\n"),
+			};
+		}
+	);
 
-export function registerConfBalanceCommand(program: Command): void {
-	program
-		.command("conf-balance")
-		.description("Show confidential account balance (active + pending)")
-		.option("--json", "Output raw JSON")
-		.addHelpText(
-			"after",
-			"\nExamples:\n  $ starkfi conf-balance\n  $ starkfi conf-balance --json"
-		)
-		.action(async (opts) => {
-			await withAuthenticatedWallet(
-				"Fetching confidential balance...",
-				async (ctx) => {
-					const tongoConfig = requireTongoConfig();
-					const tongo = confService.createTongoInstance(ctx.wallet, tongoConfig);
+	queryCommand(
+		program
+			.command("conf-balance")
+			.description("Show your confidential balance, decrypted on this machine")
+			.addHelpText("after", "\nExample:\n  $ starkfi conf-balance --json"),
+		async ({ app, status }) => {
+			status("Reading the balance...");
+			const result = await app.getConfidentialBalance(await app.openWallet("public"));
+			const data = app.presentConfidentialBalance(result);
+			return {
+				data,
+				text: result
+					? [
+							heading("Confidential balance"),
+							formatFields({
+								address: result.address,
+								balance: formatAmount(result.balance),
+								pending: formatAmount(result.pending),
+							}),
+							...(result.pending.isZero()
+								? []
+								: [
+										"",
+										"  'starkfi conf-rollover' makes the pending part spendable.",
+									]),
+						].join("\n")
+					: undefined,
+			};
+		}
+	);
 
-					const state = await confService.getConfidentialState(tongo);
+	transactionCommand<[amount: string], { token?: string }>(
+		program
+			.command("conf-fund")
+			.description("Move public tokens into your confidential balance")
+			.argument("<amount>", 'Amount, or "max"')
+			.option(...TOKEN_OPTION)
+			.addHelpText(
+				"after",
+				`
+The amount is public; only later transfers hide it.
 
-					ctx.spinner.stop();
+Examples:
+  $ starkfi conf-fund 100
+  $ starkfi conf-fund 50 --token USDC --simulate`
+			),
+		({ app, ctx, args: [amount], options }) =>
+			app.prepareConfidentialFund(ctx, { amount, token: options.token })
+	);
 
-					outputResult(
-						{
-							address: state.address,
-							balance: state.balance,
-							pending: state.pending,
-							nonce: state.nonce,
-						},
-						opts
-					);
-				},
-				{ ensureDeployed: false, onError: "Failed to fetch confidential balance" }
-			);
-		});
-}
+	transactionCommand<
+		[amount: string],
+		{ recipient?: string; recipientX?: string; recipientY?: string; token?: string }
+	>(
+		program
+			.command("conf-transfer")
+			.description("Send tokens to another Tongo account without revealing the amount")
+			.argument("<amount>", 'Amount, or "max"')
+			.option("--recipient <address>", "Recipient's Tongo address (not a Starknet address)")
+			.option("--recipient-x <x>", "Recipient's public key, x coordinate")
+			.option("--recipient-y <y>", "Recipient's public key, y coordinate")
+			.option(...TOKEN_OPTION)
+			.addHelpText(
+				"after",
+				`
+Name the recipient by --recipient, or by both coordinates. They must use the same Tongo
+contract, and see their address with 'starkfi conf-balance'.
 
-export function registerConfFundCommand(program: Command): void {
-	program
-		.command("conf-fund")
-		.description("Fund your confidential account from public balance")
-		.argument("<amount>", "Amount to fund (e.g. '100')")
-		.option("--token <symbol>", "Token to fund", "USDC")
-		.option("--simulate", "Estimate fees without executing")
-		.option("--json", "Output raw JSON")
-		.addHelpText(
-			"after",
-			"\nExamples:\n  $ starkfi conf-fund 100\n  $ starkfi conf-fund 50 --simulate"
-		)
-		.action(async (amount: string, opts) => {
-			await withAuthenticatedWallet(
-				"Funding confidential account...",
-				async (ctx) => {
-					const tongoConfig = requireTongoConfig();
-					const tongo = confService.createTongoInstance(ctx.wallet, tongoConfig);
+Example:
+  $ starkfi conf-transfer 50 --recipient ttow72yFrUNWPjLtiaMCdsWHmxxJdEaS5uziZBUxTqju`
+			),
+		({ app, ctx, args: [amount], options }) =>
+			app.prepareConfidentialTransfer(ctx, { amount, ...options })
+	);
 
-					if (opts.simulate) {
-						ctx.spinner.text = "Simulating confidential fund...";
-						const token = resolveToken(opts.token, ctx.chainId);
-						const parsedAmount = Amount.parse(amount, token);
+	transactionCommand<[amount: string], { to?: string; token?: string }>(
+		program
+			.command("conf-withdraw")
+			.description("Turn confidential balance back into public tokens")
+			.argument("<amount>", 'Amount, or "max"')
+			.option("--to <address>", "Starknet address to pay (default: your account)")
+			.option(...TOKEN_OPTION)
+			.addHelpText(
+				"after",
+				`
+The amount and the receiving address are public.
 
-						const builder = ctx.wallet.tx().confidentialFund(tongo, {
-							amount: parsedAmount,
-							sender: ctx.wallet.address,
-						});
+Examples:
+  $ starkfi conf-withdraw 100
+  $ starkfi conf-withdraw 50 --to 0x04a3... --simulate`
+			),
+		({ app, ctx, args: [amount], options }) =>
+			app.prepareConfidentialWithdraw(ctx, { amount, to: options.to, token: options.token })
+	);
 
-						const sim = await simulateTransaction(builder, ctx.chainId);
+	transactionCommand<[], { to?: string }>(
+		program
+			.command("conf-ragequit")
+			.description("Withdraw the entire spendable confidential balance")
+			.option("--to <address>", "Starknet address to pay (default: your account)")
+			.addHelpText(
+				"after",
+				`
+A pending balance is not included; run 'starkfi conf-rollover' first.
 
-						handleSimulationResult(sim, ctx.spinner, opts, {
-							amount: `${amount} ${opts.token.toUpperCase()}`,
-							operation: "confidential-fund",
-						});
-						return;
-					}
+Example:
+  $ starkfi conf-ragequit --simulate`
+			),
+		({ app, ctx, options }) => app.prepareConfidentialRagequit(ctx, { to: options.to })
+	);
 
-					const result = await confService.fundConfidential(
-						ctx.wallet,
-						tongo,
-						{
-							amount,
-							token: opts.token,
-						},
-						ctx.chainId
-					);
-
-					ctx.spinner.succeed("Confidential account funded");
-					outputResult(
-						{
-							amount: `${amount} ${opts.token.toUpperCase()}`,
-							txHash: result.hash,
-							explorer: result.explorerUrl,
-						},
-						opts
-					);
-				},
-				{ onError: "Confidential fund failed" }
-			);
-		});
-}
-
-export function registerConfTransferCommand(program: Command): void {
-	program
-		.command("conf-transfer")
-		.description("Transfer confidentially to another Tongo account")
-		.argument("<amount>", "Amount to transfer")
-		.requiredOption("--recipient-x <x>", "Recipient public key X coordinate")
-		.requiredOption("--recipient-y <y>", "Recipient public key Y coordinate")
-		.option("--token <symbol>", "Token to transfer", "USDC")
-		.option("--simulate", "Estimate fees without executing")
-		.option("--json", "Output raw JSON")
-		.addHelpText(
-			"after",
-			"\nExamples:\n  $ starkfi conf-transfer 50 --recipient-x 0xABC --recipient-y 0xDEF"
-		)
-		.action(async (amount: string, opts) => {
-			await withAuthenticatedWallet(
-				"Transferring confidentially...",
-				async (ctx) => {
-					const tongoConfig = requireTongoConfig();
-					const tongo = confService.createTongoInstance(ctx.wallet, tongoConfig);
-
-					if (opts.simulate) {
-						ctx.spinner.text = "Simulating confidential transfer...";
-						const token = resolveToken(opts.token, ctx.chainId);
-						const parsedAmount = Amount.parse(amount, token);
-
-						const builder = ctx.wallet.tx().confidentialTransfer(tongo, {
-							amount: parsedAmount,
-							to: { x: opts.recipientX, y: opts.recipientY },
-							sender: ctx.wallet.address,
-						});
-
-						const sim = await simulateTransaction(builder, ctx.chainId);
-
-						handleSimulationResult(sim, ctx.spinner, opts, {
-							amount: `${amount} ${opts.token.toUpperCase()}`,
-							operation: "confidential-transfer",
-						});
-						return;
-					}
-
-					const result = await confService.transferConfidential(
-						ctx.wallet,
-						tongo,
-						{
-							amount,
-							recipientX: opts.recipientX,
-							recipientY: opts.recipientY,
-							token: opts.token,
-						},
-						ctx.chainId
-					);
-
-					ctx.spinner.succeed("Confidential transfer complete");
-					outputResult(
-						{
-							amount: `${amount} ${opts.token.toUpperCase()}`,
-							txHash: result.hash,
-							explorer: result.explorerUrl,
-						},
-						opts
-					);
-				},
-				{ onError: "Confidential transfer failed" }
-			);
-		});
-}
-
-export function registerConfWithdrawCommand(program: Command): void {
-	program
-		.command("conf-withdraw")
-		.description("Withdraw from confidential account to a public address")
-		.argument("<amount>", "Amount to withdraw")
-		.option("--to <address>", "Recipient address (default: own wallet)")
-		.option("--token <symbol>", "Token to withdraw", "USDC")
-		.option("--simulate", "Estimate fees without executing")
-		.option("--json", "Output raw JSON")
-		.addHelpText(
-			"after",
-			"\nExamples:\n  $ starkfi conf-withdraw 100\n  $ starkfi conf-withdraw 50 --to 0x1234… --simulate"
-		)
-		.action(async (amount: string, opts) => {
-			await withAuthenticatedWallet(
-				"Withdrawing from confidential account...",
-				async (ctx) => {
-					const tongoConfig = requireTongoConfig();
-					const tongo = confService.createTongoInstance(ctx.wallet, tongoConfig);
-
-					if (opts.simulate) {
-						ctx.spinner.text = "Simulating confidential withdrawal...";
-						const token = resolveToken(opts.token, ctx.chainId);
-						const parsedAmount = Amount.parse(amount, token);
-
-						const builder = ctx.wallet.tx().confidentialWithdraw(tongo, {
-							amount: parsedAmount,
-							to: opts.to ? fromAddress(opts.to) : ctx.wallet.address,
-							sender: ctx.wallet.address,
-						});
-
-						const sim = await simulateTransaction(builder, ctx.chainId);
-
-						handleSimulationResult(sim, ctx.spinner, opts, {
-							amount: `${amount} ${opts.token.toUpperCase()}`,
-							operation: "confidential-withdraw",
-							to: opts.to ?? "own wallet",
-						});
-						return;
-					}
-
-					const result = await confService.withdrawConfidential(
-						ctx.wallet,
-						tongo,
-						{
-							amount,
-							to: opts.to,
-							token: opts.token,
-						},
-						ctx.chainId
-					);
-
-					ctx.spinner.succeed("Confidential withdrawal complete");
-					outputResult(
-						{
-							amount: `${amount} ${opts.token.toUpperCase()}`,
-							to: opts.to ?? "own wallet",
-							txHash: result.hash,
-							explorer: result.explorerUrl,
-						},
-						opts
-					);
-				},
-				{ onError: "Confidential withdrawal failed" }
-			);
-		});
-}
-
-export function registerConfRagequitCommand(program: Command): void {
-	program
-		.command("conf-ragequit")
-		.description("Emergency exit — withdraw entire confidential balance")
-		.option("--to <address>", "Recipient address (default: own wallet)")
-		.option("--json", "Output raw JSON")
-		.addHelpText(
-			"after",
-			"\nExamples:\n  $ starkfi conf-ragequit\n  $ starkfi conf-ragequit --to 0x1234…"
-		)
-		.action(async (opts) => {
-			await withAuthenticatedWallet(
-				"Executing ragequit...",
-				async (ctx) => {
-					const tongoConfig = requireTongoConfig();
-					const tongo = confService.createTongoInstance(ctx.wallet, tongoConfig);
-
-					const result = await confService.ragequitConfidential(ctx.wallet, tongo, {
-						to: opts.to,
-					});
-
-					ctx.spinner.succeed("Ragequit complete — all funds withdrawn");
-					outputResult(
-						{
-							to: opts.to ?? "own wallet",
-							txHash: result.hash,
-							explorer: result.explorerUrl,
-						},
-						opts
-					);
-				},
-				{ onError: "Ragequit failed" }
-			);
-		});
-}
-
-export function registerConfRolloverCommand(program: Command): void {
-	program
-		.command("conf-rollover")
-		.description("Activate pending confidential balance")
-		.option("--json", "Output raw JSON")
-		.addHelpText("after", "\nExamples:\n  $ starkfi conf-rollover")
-		.action(async (opts) => {
-			await withAuthenticatedWallet(
-				"Rolling over pending balance...",
-				async (ctx) => {
-					const tongoConfig = requireTongoConfig();
-					const tongo = confService.createTongoInstance(ctx.wallet, tongoConfig);
-
-					const result = await confService.rolloverConfidential(ctx.wallet, tongo);
-
-					ctx.spinner.succeed("Rollover complete — pending balance is now active");
-					outputResult(
-						{
-							txHash: result.hash,
-							explorer: result.explorerUrl,
-						},
-						opts
-					);
-				},
-				{ onError: "Rollover failed" }
-			);
-		});
+	transactionCommand(
+		program
+			.command("conf-rollover")
+			.description("Make received confidential transfers spendable")
+			.addHelpText("after", "\nExample:\n  $ starkfi conf-rollover"),
+		({ app, ctx }) => app.prepareConfidentialRollover(ctx)
+	);
 }

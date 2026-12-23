@@ -1,155 +1,180 @@
 ---
-title: Authentication
-description: Sign in with your email to connect your Starknet wallet
+title: Wallets and authentication
+description: Create or import a wallet on your machine, or log in to an auth server
 ---
 
-## How It Works
+StarkFi needs a wallet to send transactions. There are two kinds:
 
-StarkFi uses **Privy** for authentication. When you sign in with your email, a Starknet smart contract wallet (ArgentX v0.5.0) is automatically created and managed for you — no browser extension or seed phrase required.
+| | Wallet on this machine | Wallet on an auth server |
+| --- | --- | --- |
+| Set up with | `starkfi auth create` or `starkfi auth import` | `starkfi auth login <email>` |
+| Who holds the key | You, in an encrypted file (keystore) | [Privy](https://privy.io), used by the server's operator |
+| Who can sign | Whoever has the keystore and its password | You while logged in, and the operator |
 
-Sign-in, transaction signing and gas sponsorship go through the StarkFi auth server ([`server/`](https://github.com/ahmetenesdur/starkfi/tree/main/server)), which holds the Privy credentials.
+Use a wallet on this machine unless you have a reason not to. StarkFi operates no auth server, so the second kind needs [a server you run yourself](#self-hosting-the-auth-server), or one of someone you trust.
 
-> **The hosted auth server is offline.** The CLI defaults to the hosted instance at `https://starkfi-production.up.railway.app`, which currently answers `404 Application not found`. Until it returns, `auth login` and every transaction need an auth server you run yourself: follow [Self-hosting the auth server](#self-hosting-the-auth-server) below, then sign in.
+Commands that only read need no wallet. Name the account with `--address`:
+
+```bash
+starkfi portfolio --address 0x04a3...
+```
+
+## Create a wallet
+
+```bash
+starkfi auth create
+```
+
+StarkFi asks for a password twice, creates a key and encrypts it:
+
+```text
+New keystore password (at least 8 characters):
+Repeat the password:
+
+  Wallet created
+  Address   0x0619...b2d2
+  Network   mainnet
+  Keystore  ~/Library/Application Support/starkfi-nodejs/keystores/0x0619...b2d2.json
+
+  Next:
+  1. Back up the keystore file and remember its password.
+  2. Send some STRK to the address. The first transaction deploys the account.
+```
+
+On Starknet an account is a contract. Your address exists from the start and can receive tokens, but the contract has to be deployed before the account can do anything. StarkFi does that with your first transaction, or when you run `starkfi deploy`. The deployment costs a network fee.
+
+## Back up the wallet
+
+Copy the keystore file to a safe place, and keep the password somewhere else. Both are needed, and nobody can restore either of them.
+
+To restore the wallet, on this or another machine:
+
+```bash
+starkfi auth import --keystore backup.json
+```
+
+## Import a key
+
+```bash
+starkfi auth import
+```
+
+The key is asked for without showing it. StarkFi does not accept it as an argument, because your shell history and other programs could see it there. A password manager can pass it through standard input:
+
+```bash
+pass show starknet/key | starkfi auth import --key-stdin
+```
+
+StarkFi looks for a deployed account that belongs to the key:
+
+```text
+  Address        0x0143...c55a
+  Network        mainnet
+  Account class  argentXV050
+  Deployed       no
+  Keystore       ~/Library/Application Support/starkfi-nodejs/keystores/0x0143...c55a.json
+```
+
+Compare the address with the one you expect. If it is another, name yours with `--address`. If your account is not deployed yet and is not of the default type, name the type with [`--account-class`](/docs/cli/reference#auth-import). StarkFi cannot sign for accounts that have a guardian or several owners.
+
+### Keystores from starkli
+
+Keystores have the same format as those of [starkli](https://book.starkli.rs), so you can use one tool's file in the other:
+
+```bash
+starkfi auth import --address 0x04a3... --keystore ~/.starkli/key.json
+```
+
+StarkFi stores its own copy, encrypted with the same password.
+
+## Use several wallets
+
+```bash
+starkfi auth use
+```
+
+```text
+  Address        Account
+  ─────────────  ───────────  ──────
+  0x0143...c55a  argentXV050  active
+  0x0619...b2d2  argentXV050
+```
+
+Commands use the active wallet. `starkfi auth use 0x0619...` switches to another one. The switch applies to every terminal and to MCP servers on this machine.
+
+`starkfi auth logout` leaves no wallet active. The keystore stays on this machine.
+
+## Unlock the wallet without a terminal
+
+StarkFi asks for the password when it has to sign. Scripts and MCP servers cannot answer, so they read it from the environment:
+
+| Variable | Use |
+| --- | --- |
+| `STARKFI_KEYSTORE_PASSWORD` | Unlocks the active wallet |
+| `STARKFI_PRIVATE_KEY`, `STARKFI_ACCOUNT_ADDRESS` | Use this key and account instead of a stored wallet |
+
+Other programs that run as you can read environment variables. For automation, use a wallet that holds only what the task needs, and set [limits](/docs/cli/limits).
+
+## Export the key
+
+```bash
+starkfi auth export
+```
+
+This shows the private key of the active wallet, for example to import it into another wallet app. Whoever sees the key controls the account, and you cannot revoke it: if it leaks, move the funds to a new account.
+
+The command asks for confirmation in a terminal. An agent that runs commands without one cannot export the key this way:
+
+```text
+✖ The key was not shown. Exporting it needs your confirmation in a terminal.
+```
+
+## Use an auth server
+
+An auth server logs you in with a code sent to your email. It creates a wallet for you at Privy and signs your transactions with it. You need no keystore and no password.
+
+**The operator of the server has custody of your funds.** The server can request a signature from every wallet it created, without you. Only log in to a server run by you or by someone you trust with the funds.
+
+```bash
+export STARKFI_API_URL=https://auth.example.com
+starkfi auth login you@example.com
+starkfi auth verify you@example.com 123456
+```
+
+`123456` stands for the code from the email.
+
+- The session lasts 7 days. During that time whoever has the session file can sign with your wallet, without another code.
+- The session belongs to the server that issued it, and later commands keep using that server. `STARKFI_API_URL` only decides where you log in next.
+- `starkfi auth logout` ends the sessions of your account on every device. If the server cannot be reached, only the local file is deleted, and the command tells you how long the session stays valid.
 
 ## Self-hosting the auth server
 
-**You need:** Node.js 22.12+, pnpm, and a [Privy](https://dashboard.privy.io) app with **email** login enabled. Copy its **App ID** and **App secret** from the dashboard.
+The server is in the [`server/`](https://github.com/ahmetenesdur/starkfi/tree/main/server) directory of the repository. You need Node.js 22.12 or later, and a [Privy](https://dashboard.privy.io) app with email enabled as a login method.
 
 ```bash
 git clone https://github.com/ahmetenesdur/starkfi.git
 cd starkfi/server
+corepack enable
 pnpm install
-cp .env.example .env
+cp .env.example .env    # set PRIVY_APP_ID, PRIVY_APP_SECRET and JWT_SECRET
+pnpm dev                # listens on http://127.0.0.1:3001
 ```
 
-Edit `.env`:
-
-| Variable           | Value                                                                                 |
-| ------------------ | ------------------------------------------------------------------------------------- |
-| `PRIVY_APP_ID`     | Your Privy App ID                                                                     |
-| `PRIVY_APP_SECRET` | Your Privy App secret                                                                 |
-| `JWT_SECRET`       | At least 32 random characters, e.g. the output of `openssl rand -base64 32`           |
-| `AVNU_API_KEY`     | Optional. Needed only for gasfree (developer-sponsored) transactions                  |
-| `PUBLIC_URL`       | Optional. Sent as the `Origin` of OTP requests to Privy (default `http://localhost:3001`) |
-
-Start it and check that it answers:
-
-```bash
-pnpm dev                              # http://localhost:3001
-curl http://localhost:3001/health     # {"status":"ok"}
-```
-
-For a long-running deployment, use `pnpm build` and `node --env-file=.env dist/src/index.js`. All variables are listed in the [Auth Server](/docs/architecture/auth-server) reference.
-
-Point StarkFi at it in the shell where you sign in:
+Then log in from another terminal:
 
 ```bash
 export STARKFI_API_URL=http://localhost:3001
+starkfi auth login you@example.com
 ```
 
-`STARKFI_API_URL` selects the server for `auth login` and `auth verify`. The session then records that server, and every later command, including the MCP server, signs and sponsors transactions through it, so keep it running. A session only works with the server that issued it: sign in again after switching servers.
+Before you let anyone else reach the server:
 
-## Sign In (2 Steps)
+- Set `ALLOWED_EMAILS`. Without it, anyone with an email address can log in.
+- Put a reverse proxy with TLS in front of it. The server speaks plain HTTP, and login codes and session tokens pass through it.
+- Protect `PRIVY_APP_SECRET`. Whoever has it can sign with every wallet the server created.
 
-### Step 1 — Request OTP
+The server has to run whenever you send a transaction. [Auth server](/docs/architecture/auth-server) covers Docker, all variables and the endpoints.
 
-```bash
-starkfi auth login you@email.com
-```
+## Next step
 
-A one-time password (OTP) is sent to your email address.
-
-### Step 2 — Verify OTP
-
-```bash
-starkfi auth verify you@email.com 123456
-```
-
-Replace `123456` with the code from your email. On success, your wallet is connected and your session is saved locally.
-
-```
-✓ Wallet connected
-  network:  mainnet
-  address:  0x04a3...abcd
-  walletId: wallet_abc123
-  message:  New wallet created and session saved.
-```
-
-> **First time?** If this is a new wallet, fund it with some ETH or STRK — or enable [gasfree mode](/docs/configuration) to transact without holding any gas tokens.
-
-## Check Your Status
-
-```bash
-# Show wallet address and network
-starkfi address
-
-# Full status check (auth + Fibrous API health)
-starkfi status
-```
-
-## Sign Out
-
-```bash
-starkfi auth logout
-```
-
-Deletes your stored session. You'll need to re-authenticate to use any commands.
-
-Since v0.8.0, `logout` first asks the auth server that issued the session to revoke it, which invalidates every session of your account on every device; if the server is unreachable, the local session is still deleted and `logout` tells you the token stays valid on the server until it expires. v0.7.2 and earlier only delete the local file: the token stays valid on the server for the rest of its 7-day lifetime.
-
-## Session Details
-
-Sessions are stored in a platform-specific data directory (managed by [env-paths](https://github.com/sindresorhus/env-paths)):
-
-| Platform    | Path                                                        |
-| ----------- | ----------------------------------------------------------- |
-| **macOS**   | `~/Library/Application Support/starkfi-nodejs/session.json` |
-| **Linux**   | `~/.local/share/starkfi-nodejs/session.json`                |
-| **Windows** | `%LOCALAPPDATA%/starkfi-nodejs/Data/session.json`           |
-
-| Property      | Description                                                        |
-| ------------- | ------------------------------------------------------------------ |
-| Persistence   | Survives terminal restarts — no need to re-login each time         |
-| Format        | JWT-based with automatic expiry detection                          |
-| Expiry Buffer | 5-minute buffer before JWT expires to prevent mid-request failures |
-| Auto-Cleanup  | Expired sessions are automatically cleared                         |
-
-### What the Session Contains
-
-| Field       | Purpose                             |
-| ----------- | ----------------------------------- |
-| `userId`    | Privy user identifier               |
-| `walletId`  | Embedded wallet identifier          |
-| `address`   | Your Starknet contract address      |
-| `publicKey` | Wallet public key for signing       |
-| `token`     | JWT for authenticating API requests |
-| `serverUrl` | Signing server endpoint             |
-| `network`   | `mainnet` or `sepolia`              |
-
-## Authentication Flow
-
-```
-You (CLI)
-  │
-  ├─ auth login you@email.com
-  │     └→ StarkFi Server (Hono) → Privy API → sends OTP email
-  │
-  └─ auth verify you@email.com 123456
-        └→ StarkFi Server → Privy API → creates/retrieves wallet
-                                          │
-                                    Returns JWT + wallet info
-                                          │
-                              CLI saves session.json locally
-```
-
-## Next Step
-
-After authenticating, head to the **[Quick Start](/docs/quick-start)** to make your first trade.
-
----
-
-## See Also
-
-- **[Quick Start](/docs/quick-start)** — Your first swap, stake, and portfolio view
-- **[Security Architecture](/docs/architecture/security)** — How your keys and sessions are protected
-- **[Auth Server](/docs/architecture/auth-server)** — Server endpoints and deployment
+[Make a first swap](/docs/quick-start).

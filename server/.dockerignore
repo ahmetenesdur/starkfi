@@ -1,0 +1,9 @@
+# Only what the Dockerfile copies. Everything else stays out of the build, .env above all.
+*
+!package.json
+!pnpm-lock.yaml
+!tsconfig.json
+!tsconfig.build.json
+!src
+src/testing
+src/**/*.test.ts

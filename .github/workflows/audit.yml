@@ -1,0 +1,40 @@
+name: Audit
+
+# Advisories are published against versions that are already locked, so this runs on a schedule
+# instead of on pull requests; dependency-review.yml covers what a pull request adds.
+
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: cli
+            directory: .
+          - package: server
+            directory: server
+          - package: docs
+            directory: docs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # Reads the lockfile; nothing needs to be installed.
+      - run: pnpm audit --audit-level high
+        working-directory: ${{ matrix.directory }}

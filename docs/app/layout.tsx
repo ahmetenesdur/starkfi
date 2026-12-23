@@ -1,18 +1,19 @@
 import "./global.css";
 import { RootProvider } from "fumadocs-ui/provider/next";
+import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import type { ReactNode } from "react";
-import type { Metadata } from "next";
+import { baseOpenGraph, siteDescription, siteUrl } from "@/lib/site";
 
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
+	metadataBase: new URL(siteUrl),
 	title: {
 		template: "%s | StarkFi Docs",
 		default: "StarkFi Docs — Starknet DeFi CLI + MCP Server + Agent Skills",
 	},
-	description:
-		"Official documentation for StarkFi — Starknet DeFi CLI + MCP Server + Agent Skills. 42+ commands, 42 MCP tools, 12 Agent Skills. Swaps, staking, lending, DCA, batch, gasless transactions.",
+	description: siteDescription,
 	keywords: [
 		"StarkFi",
 		"Starknet",
@@ -21,6 +22,7 @@ export const metadata: Metadata = {
 		"MCP",
 		"MCP Server",
 		"AI Agent",
+		"Spending Limits",
 		"Starkzap",
 		"Documentation",
 		"Swap",
@@ -35,7 +37,6 @@ export const metadata: Metadata = {
 	creator: "ahmetenesdur",
 	publisher: "StarkFi",
 	icons: "/favicon.svg",
-	metadataBase: new URL("https://docs.starkfi.app"),
 	robots: {
 		index: true,
 		follow: true,
@@ -47,29 +48,9 @@ export const metadata: Metadata = {
 			"max-video-preview": -1,
 		},
 	},
-	openGraph: {
-		title: "StarkFi Docs — Starknet DeFi CLI + MCP Server",
-		description:
-			"Official documentation for StarkFi. 35+ CLI commands, 42 MCP tools, 12 Agent Skills for Starknet DeFi automation.",
-		url: "https://docs.starkfi.app",
-		siteName: "StarkFi Docs",
-		images: [
-			{
-				url: "/og-image.png",
-				width: 1200,
-				height: 630,
-				alt: "StarkFi — Starknet DeFi from your Terminal & AI",
-			},
-		],
-		locale: "en_US",
-		type: "website",
-	},
+	openGraph: { ...baseOpenGraph, type: "website" },
 	twitter: {
 		card: "summary_large_image",
-		title: "StarkFi Docs — Starknet DeFi from your Terminal & AI",
-		description:
-			"35+ CLI commands, 42 MCP tools, 12 Agent Skills. Swap, stake, lend, DCA, batch on Starknet with gas abstraction.",
-		images: ["/og-image.png"],
 		site: "@starkfiapp",
 	},
 };

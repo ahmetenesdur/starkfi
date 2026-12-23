@@ -1,87 +1,148 @@
 ---
 title: MCP Server
-description: 51 MCP tools for AI-native Starknet DeFi automation
+description: What the StarkFi MCP server offers an AI agent, what it returns, and how to limit it
 ---
 
-## What is MCP?
+The [Model Context Protocol](https://modelcontextprotocol.io) (MCP) lets an AI application call tools that run on your machine. `starkfi mcp-start` serves StarkFi's operations as such tools. They run the same code as the CLI commands, so the same checks and limits apply.
 
-The **Model Context Protocol (MCP)** is an open standard that enables AI assistants (like Claude, Cursor, Windsurf, Antigravity) to interact with external tools. StarkFi runs as an MCP server, exposing every DeFi feature as a typed tool with Zod-validated schemas.
+The server speaks MCP over standard input and output (stdio), in the protocol versions 2025-11-25 and 2026-07-28. Your client starts it; you do not run it yourself. [Setup](/docs/mcp/setup) has the configuration for each client.
 
-## Prerequisites
+## Tools
 
-Before using StarkFi MCP tools:
+| Group | For |
+| --- | --- |
+| [Account](/docs/mcp/tools-account) | Wallet status, network, how fees are paid |
+| [`wallet`](/docs/mcp/tools-wallet) | Balances, portfolio, transfers, transaction status |
+| [`trade`](/docs/mcp/tools-trade) | Quotes, swaps, rebalancing, several operations in one transaction |
+| [`staking`](/docs/mcp/tools-staking) | Staking with a validator |
+| [`lst`](/docs/mcp/tools-lst) | Liquid staking with Endur |
+| [`lending`](/docs/mcp/tools-lending) | Supplying and borrowing on Vesu |
+| [`dca`](/docs/mcp/tools-dca) | Recurring buys |
+| [`troves`](/docs/mcp/tools-troves) | Yield vaults |
+| [`confidential`](/docs/mcp/tools-confidential) | Transfers with a hidden amount |
 
-1. **Node.js** v22 or later
-2. **StarkFi Auth Server** running (required for authentication and signing)
-3. **Authentication** — run `npx starkfi@latest auth login <email>` and verify with the OTP before the MCP server can execute transactions
+There are three kinds:
 
-> **Important:** The MCP server requires an active authenticated session. Always call `get_auth_status` first to verify the session is active before attempting any wallet operations.
+- **Tools that read** never change anything. Quotes and lists of pools, validators and vaults need no wallet. Balances and positions can be read for any `address`.
+- **Tools that send a transaction** take `simulate: true`, which shows the outcome and sends nothing. They are marked as destructive, so that a client can ask you before it calls them.
+- **`config_action` and `deploy_account`** change settings and deploy the account contract. `config_action` changes the settings of the CLI too. If you have set your own RPC endpoint, it does not change the network, because that would remove the endpoint. `deploy_account` costs a network fee, and has no simulation.
 
-## Getting Started
+Inputs are strict: a misspelled argument is an error. Otherwise `dry_run: true` instead of `simulate: true` would send a transaction.
 
+## Results
+
+Every tool returns one JSON object as text.
+
+### Simulation
+
+With `simulate: true` nothing is signed or sent. This is `swap_tokens` for 10 STRK:
+
+```json
+{
+  "success": true,
+  "status": "simulated",
+  "action": "swap",
+  "amountIn": "10 STRK",
+  "expectedAmountOut": "0.545836 USDC",
+  "minReceived": "0.540377 USDC",
+  "priceImpactPercent": 0.16,
+  "provider": "ekubo",
+  "slippagePercent": 1,
+  "mode": "SIMULATION (no transaction sent)",
+  "balanceChanges": [
+    { "amount": "-10", "token": "STRK" },
+    { "amount": "+0.545836", "token": "USDC" }
+  ],
+  "estimatedFee": "0.144042292609723818 STRK",
+  "estimatedFeeUsd": "<$0.01",
+  "feeMode": "gasless (paid in STRK through the paymaster)",
+  "callCount": 4
+}
 ```
-1. Configure your AI client  →  See Setup
-2. get_auth_status            →  Verify session is active
-3. Read-only tools            →  Query balances, quotes, positions (safe, no confirmation needed)
-4. Transactional tools        →  Execute swaps, sends, staking (requires user confirmation)
+
+`success` says whether the transaction would go through. If not, `revertReason` says why. `blockedBy` names one of your limits that would stop it; `success` can still be `true` then. `note` holds what you should know before you agree, such as a waiting period.
+
+A simulation needs a connected wallet. It does not need the keystore password. The confidential tools are the exception: they need it to read the Tongo key.
+
+### Transaction
+
+A tool that sends a transaction waits until it is in a block. `status` is then `confirmed`, and `balanceChanges` and `fee` come from the receipt:
+
+```json
+{
+  "success": true,
+  "status": "confirmed",
+  "action": "swap",
+  "amountIn": "100 USDC",
+  "txHash": "0x…",
+  "explorerUrl": "https://voyager.online/tx/0x…",
+  "balanceChanges": [
+    { "amount": "-100", "token": "USDC" },
+    { "amount": "+1779.2", "token": "STRK" }
+  ],
+  "fee": "0.052 STRK"
+}
 ```
 
-## Tool Categories
+The server answers within 55 seconds. A transaction that is not in a block by then is reported as the error `TX_PENDING`: it may still go through. If the preparation takes too long, or the client has cancelled the call, nothing is sent.
 
-| Category          | Count | Tools                                                                                                                                                                  |
-| ----------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Auth & Config** | 2     | `get_auth_status`, `config_action`                                                                                                                                     |
-| **Wallet**        | 6     | `get_tx_status`, `get_balance`, `deploy_account`, `send_tokens`, `get_portfolio`, `rebalance_portfolio`                                                                |
-| **Trade**         | 5     | `get_swap_quote`, `swap_tokens`, `get_multi_swap_quote`, `multi_swap`, `batch_execute`                                                                                 |
-| **Staking**       | 8     | `list_validators`, `list_pools`, `get_staking_info`, `get_stake_status`, `stake_tokens`, `unstake_tokens`, `claim_rewards`, `compound_rewards`                         |
-| **Lending**       | 10    | `list_lending_pools`, `get_lending_position`, `supply_assets`, `withdraw_assets`, `borrow_assets`, `repay_debt`, `close_position`, `monitor_lending_position`, `auto_rebalance_lending`, `lending_quote_health` |
-| **DCA**           | 4     | `dca_preview`, `dca_create`, `dca_list`, `dca_cancel`                                                                                                                                    |
-| **Troves**        | 4     | `list_troves_strategies`, `get_troves_position`, `troves_deposit`, `troves_withdraw`                                                                                  |
-| **LST**           | 5     | `get_lst_position`, `get_lst_stats`, `lst_stake`, `lst_redeem`, `lst_exit_all`                                                                                         |
-| **Confidential** | 7     | `confidential_setup`, `confidential_balance`, `confidential_fund`, `confidential_transfer`, `confidential_withdraw`, `confidential_ragequit`, `confidential_rollover`                    |
+### Errors
 
-## How It Works
+Errors have `isError` set, and a code to act on:
 
-1. StarkFi starts an MCP server via `starkfi mcp-start`
-2. The server uses `StdioServerTransport` for communication
-3. AI clients connect and discover all 51 tools with JSON schemas
-4. The AI sends tool calls, StarkFi executes them on Starknet
-5. Results are returned as structured JSON
+```json
+{ "success": false, "code": "LIMIT_EXCEEDED", "error": "Blocked by your spending limits. …" }
+```
 
-All tools return consistent error responses with typed `StarkfiError` codes — see [Error Handling](/docs/architecture/error-handling).
+`TX_PENDING` is the one error after which funds may still move. The agent has to check `get_tx_status` or the balances before it sends anything again. [Errors](/docs/architecture/error-handling) lists all codes with what to do.
 
-## Read-Only vs Transactional
+## Limit what an agent can do
 
-|                       | Read-Only                                          | Transactional                                          |
-| --------------------- | -------------------------------------------------- | ------------------------------------------------------ |
-| **Examples**          | `get_balance`, `get_swap_quote`, `list_validators` | `swap_tokens`, `send_tokens`, `stake_tokens`           |
-| **Side effects**      | None — safe to call freely                         | Mutates blockchain state                               |
-| **User confirmation** | Not needed                                         | **Always required** before execution                   |
-| **Simulation**        | N/A                                                | Set `simulate: true` to preview fees without executing |
+An agent acts on text it reads: web pages, messages, names of tokens and pools. An attacker can write such text. Decide before you connect an agent what it may do.
 
-## Agent Best Practices
+| Measure | How |
+| --- | --- |
+| Look, but not act | `--read-only`, or `STARKFI_MCP_READ_ONLY=true` |
+| Only some groups of tools | `--toolsets wallet,trade`, or `STARKFI_MCP_TOOLSETS` |
+| Cap one transaction, or 24 hours | `STARKFI_MAX_TX_USD`, `STARKFI_MAX_DAILY_USD`, or `starkfi limits set` |
+| Ask you above an amount | `STARKFI_APPROVAL_ABOVE_USD`, or `starkfi limits set` |
+| Send only to known accounts | `STARKFI_ALLOWED_RECIPIENTS`, or `starkfi limits set` |
 
-1. **Always authenticate first** — call `get_auth_status` before any operation
-2. **Quote before executing** — call `get_swap_quote` before `swap_tokens`, and `get_multi_swap_quote` before `multi_swap`
-3. **Use simulation** — set `simulate: true` on any transactional tool to preview fees
-4. **Confirm with the user** — never execute a transactional tool without explicit user confirmation
-5. **Check existing positions** — use `get_stake_status`, `get_lending_position`, `get_troves_position`, `get_lst_position`, and `dca_list` before creating new positions to avoid duplicates
-6. **Confidential lifecycle** — call `confidential_setup` and `confidential_balance` before transactional operations; remind users to `confidential_rollover` after receiving transfers
-7. **Troves safety** — always call `list_troves_strategies` to validate a strategy exists before depositing
-8. **LST yield model** — Endur LST yield is embedded in the share price. Do **not** call `claim_rewards` for LST positions — use `lst_redeem` or `lst_exit_all` instead
+### Read-only mode and toolsets
 
-## Starting the Server
+`--read-only` leaves out every tool that sends transactions or changes settings. `--toolsets` registers only the groups you name; the account tools are always there. Fewer tools also leave the model more context.
 
 ```bash
-starkfi mcp-start
+starkfi mcp-start --read-only
+starkfi mcp-start --toolsets wallet,trade
 ```
 
-Or configure it as an MCP server in your AI client's config — see [Setup](/docs/mcp/setup).
+### Spending limits
 
----
+```bash
+starkfi limits set --per-tx 50 --daily 200 --approval-above 20
+```
 
-## See Also
+Limits set with this command apply to every transaction StarkFi sends from this machine. The environment variables apply to the server that gets them. Where both are set, the stricter value counts. No tool can change limits.
 
-- **[MCP Setup](/docs/mcp/setup)** — Configure Claude Desktop, Cursor, and Antigravity
-- **[Agent Skills](/docs/skills)** — Pre-packaged multi-step workflows (complementary to MCP tools)
-- **[Security Architecture](/docs/architecture/security)** — MCP security model, tool hints, and sandboxing
+Limits count what a transaction spends, in USD. Network fees do not count. When a price is missing, the transaction is refused.
+
+### Approval
+
+Above the approval threshold, the server asks you before it signs. The client shows the question (MCP calls this elicitation), so the answer does not pass through the model. It counts for exactly the transaction you were shown, and for 10 minutes. If another transaction is sent before you answer, your answer no longer counts, because the figures you saw may be out of date. The agent then has to call the tool again. If the client cannot show it, the transaction is refused with `APPROVAL_REQUIRED`, and you can run the command in a terminal instead.
+
+[Claude Code](https://code.claude.com/docs/en/mcp#respond-to-mcp-elicitation-requests), [Cursor](https://cursor.com/docs/mcp) and [VS Code](https://code.visualstudio.com/api/extension-guides/ai/mcp) document support for such questions.
+
+### Left to you
+
+Some things no tool can do, so you need a terminal for them: swaps and recurring buys that lose 15 % of their value or more, or an unknown part of it, slippage above 5 %, looser limits, another RPC endpoint, and everything that shows or takes a key.
+
+### What this does not cover
+
+A coding agent that can run commands or edit files is not confined to these tools. It can read the environment and change files that your user account can change, the limits file included. For such an agent, use a wallet that holds only what you can afford to lose. [Security](/docs/architecture/security#agents) explains this further.
+
+## See also
+
+- [Setup](/docs/mcp/setup)
+- [Security](/docs/architecture/security)
+- [Skills](/docs/skills), instructions for agents that run shell commands

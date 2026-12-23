@@ -16,15 +16,18 @@ jobs:
   cli:
     name: CLI / MCP (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # 22 is the minimum (starknet.js 9 requires >=22); 24 is the current LTS.
+        # 22 is the minimum; 24 is the version release.yml publishes with.
         node: [22, 24]
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
@@ -39,6 +42,7 @@ jobs:
   server:
     name: Auth server (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -47,11 +51,13 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: server/package.json
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
@@ -62,3 +68,107 @@ jobs:
       - run: pnpm format:check
       - run: pnpm test
       - run: pnpm build
+
+  docs:
+    name: Docs site
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: docs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: docs/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: docs/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm build
+
+  # Installs the packed tarball the way a user does. A file missing from "files", an undeclared
+  # dependency or a broken "bin" entry passes every check in the repository and fails only here.
+  package:
+    name: Package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      # The MCP Registry entry names an exact npm version, so a release has to change both files.
+      - name: Check the versions in server.json against package.json
+        run: |
+          node -e '
+            const { version } = require("./package.json");
+            const server = require("./server.json");
+            const found = [server.version, ...server.packages.map((pkg) => pkg.version)];
+            if (found.some((value) => value !== version)) {
+              console.log("::error file=server.json::package.json is " + version + ", server.json has " + found.join(", "));
+              process.exit(1);
+            }
+          '
+      - run: pnpm install --frozen-lockfile
+      # npm pack does not run "prepublishOnly", which builds dist/ on publish.
+      - run: pnpm build
+      - run: npm pack --pack-destination "$RUNNER_TEMP"
+      - name: Install the tarball into an empty directory
+        run: |
+          mkdir "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          npm install ../starkfi-*.tgz
+      - name: Run the installed CLI
+        run: |
+          expected=$(node -p 'require("./package.json").version')
+          cd "$RUNNER_TEMP/consumer"
+          actual=$(npx --no -- starkfi --version)
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::starkfi --version printed '$actual', expected '$expected'"
+            exit 1
+          fi
+          npx --no -- starkfi --help
+
+  docker:
+    name: Auth server image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --tag starkfi-server server
+      # The server refuses to start without these variables. The values are placeholders:
+      # /health does not call Privy.
+      - name: Start the image and check /health
+        run: |
+          docker run --detach --name starkfi-server --publish 3001:3001 \
+            --env PRIVY_APP_ID=ci-placeholder \
+            --env PRIVY_APP_SECRET=ci-placeholder \
+            --env JWT_SECRET=ci-placeholder-at-least-32-characters \
+            starkfi-server
+          if ! curl --fail --silent --show-error --retry 15 --retry-delay 1 --retry-all-errors \
+            http://localhost:3001/health; then
+            docker logs starkfi-server
+            exit 1
+          fi

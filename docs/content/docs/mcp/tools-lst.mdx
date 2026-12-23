@@ -1,128 +1,87 @@
 ---
-title: LST Tools
-description: MCP tools for Endur liquid staking — stake, redeem, check positions and stats
+title: Liquid staking tools
+description: Liquid staking with Endur.
 ---
 
-## Overview
+{/* Generated from the source code by `pnpm docs:generate`. Do not edit. */}
 
-LST (Liquid Staking Token) MCP tools let AI agents interact with Endur liquid staking on Starknet. When users stake STRK, they receive xSTRK — a liquid token whose value appreciates as staking yield accrues.
+Start the server with `--toolsets lst` to register only this group.
 
-> **⚠️ Critical:** Endur LST yield is **embedded in the share price**. Do **not** call `claim_rewards` for LST positions — there is nothing to claim. Use `lst_redeem` or `lst_exit_all` to realize yield.
+## get_lst_position
 
-## Tools
+Liquid staking position. Reads only.
 
-### `get_lst_position`
+Get the Endur liquid staking tokens (such as xSTRK) an account holds, and what they are worth in the underlying asset. Shares already redeemed are not included; see get_lst_withdrawals.
 
-| Property | Value |
-| --- | --- |
-| **Type** | read |
-| **Description** | User's liquid staking position — LST shares and equivalent underlying value |
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `asset` | string |  | One asset, such as 'STRK' or 'WBTC'. Default: all of them. |
+| `address` | string |  | Another account to read (0x...). Default: the connected wallet. |
 
-**Input Schema:**
+## get_lst_stats
 
-| Parameter | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `asset` | string | ❌ | `STRK` | Underlying asset symbol |
+Liquid staking statistics. Reads only.
 
-**Response:**
+Get APY, total value locked and exchange rate of Endur liquid staking. open: false means Endur no longer offers the asset for new stakes; a stake may earn nothing.
 
-```json
-{
-  "asset": "STRK",
-  "lstToken": "xSTRK",
-  "shareBalance": "100.0",
-  "underlyingValue": "105.7",
-  "exchangeRate": "1.057"
-}
-```
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `asset` | string |  | One asset, such as 'STRK' or 'WBTC'. Default: all of them. |
 
----
+## get_lst_withdrawals
 
-### `get_lst_stats`
+Open liquid staking withdrawals. Reads only.
 
-| Property | Value |
-| --- | --- |
-| **Type** | read |
-| **Description** | Endur LST protocol statistics — current APY, total value locked |
+List redemptions of liquid staking tokens that Endur has not paid out yet. Endur normally pays them by itself, after which they disappear from this list. Use lst_claim for a request that is claimable but stays unpaid.
 
-**Input Schema:**
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `asset` | string |  | One asset, such as 'STRK' or 'WBTC'. Default: all of them. |
+| `address` | string |  | Another account to read (0x...). Default: the connected wallet. |
 
-| Parameter | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `asset` | string | ❌ | `STRK` | Asset to query |
+## lst_stake
 
-**Response:**
+Stake for a liquid staking token. Sends a transaction, or simulates it with `simulate: true`.
 
-```json
-{
-  "asset": "STRK",
-  "lstToken": "xSTRK",
-  "apy": "4.85%",
-  "tvl": "$12.5M",
-  "exchangeRate": "1.057"
-}
-```
+Stake an asset with Endur and receive its liquid staking token (STRK gives xSTRK). Rewards raise the token's value. Check the APY, and that the asset is open, with get_lst_stats first. Getting the asset back takes days; see lst_redeem.
 
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | string | yes | Amount of the asset, such as '100', or 'max'. |
+| `asset` | string |  | Asset, such as 'STRK' or 'WBTC'. Default: STRK. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
-### `lst_stake`
+## lst_redeem
 
-| Property | Value |
-| --- | --- |
-| **Type** | write |
-| **Description** | Deposit into Endur liquid staking (e.g. STRK → xSTRK) |
+Redeem liquid staking tokens. Sends a transaction, or simulates it with `simulate: true`.
 
-**Input Schema:**
+Give liquid staking tokens back to Endur and request the underlying asset. The asset does NOT arrive in this transaction: Endur pays the request later, which can take a week. Tell the user before sending. To get the asset at once, the tokens can be swapped instead, at the market price.
 
-| Parameter | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `amount` | string | ✅ | — | Amount to stake |
-| `asset` | string | ❌ | `STRK` | Asset to stake |
-| `simulate` | boolean | ❌ | `false` | Dry-run without executing |
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | string | yes | Amount of LST shares, not of the asset: '50' means 50 xSTRK. Or 'max'. |
+| `asset` | string |  | Asset, such as 'STRK' or 'WBTC'. Default: STRK. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
----
+## lst_exit_all
 
-### `lst_redeem`
+Redeem all liquid staking tokens. Sends a transaction, or simulates it with `simulate: true`.
 
-| Property | Value |
-| --- | --- |
-| **Type** | write |
-| **Description** | Redeem a specific amount of LST shares back to the underlying asset |
+Redeem every liquid staking token of one asset. Like lst_redeem, this only requests the asset; Endur pays it later, which can take a week. Check get_lst_position first.
 
-**Input Schema:**
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `asset` | string |  | Asset, such as 'STRK' or 'WBTC'. Default: STRK. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
-| Parameter | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `amount` | string | ✅ | — | Amount of LST shares to redeem |
-| `asset` | string | ❌ | `STRK` | Underlying asset |
-| `simulate` | boolean | ❌ | `false` | Dry-run without executing |
+## lst_claim
 
----
+Claim liquid staking withdrawals. Sends a transaction, or simulates it with `simulate: true`.
 
-### `lst_exit_all`
+Collect redemptions that are claimable but that Endur has not paid out by itself. Check get_lst_withdrawals first.
 
-| Property | Value |
-| --- | --- |
-| **Type** | write |
-| **Description** | Redeem entire LST position for a given asset |
-
-**Input Schema:**
-
-| Parameter | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `asset` | string | ❌ | `STRK` | Asset to exit completely |
-| `simulate` | boolean | ❌ | `false` | Dry-run without executing |
-
----
-
-## Agent Best Practices
-
-1. **Check position first** — Call `get_lst_position` before any action to understand current exposure
-2. **Never use `claim_rewards`** — LST yield is automatic via share price appreciation; calling claim will fail or yield nothing
-3. **Use `get_lst_stats` for APY** — Always check the live APY before recommending liquid staking to users
-4. **Simulate first** — Set `simulate: true` on stake/redeem/exit to preview fees
-5. **Explain the yield model** — Inform users that xSTRK value grows over time, so redeeming later yields more underlying tokens
-
----
-
-> **CLI equivalents:** [LST Commands](/docs/cli/lst) — `lst-position`, `lst-stats`, `lst-stake`, `lst-redeem`, `lst-exit-all`
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `asset` | string |  | Asset, such as 'STRK' or 'WBTC'. Default: STRK. |
+| `request_id` | string |  | One request from get_lst_withdrawals. Default: every claimable one. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |

@@ -6,9 +6,6 @@ node_modules/
 .next/
 out/
 
-# fumadocs
-.source/
-
 # misc
 .DS_Store
 *.tsbuildinfo

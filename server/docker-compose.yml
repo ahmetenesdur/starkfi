@@ -1,0 +1,17 @@
+services:
+    starkfi-server:
+        build: .
+        image: starkfi-server
+        restart: unless-stopped
+        env_file: .env
+        # Fixed inside the container, whatever .env says. PORT in .env sets the port on this machine.
+        environment:
+            NODE_ENV: production
+            HOST: 0.0.0.0
+            PORT: "3001"
+        # Reachable from this machine only. Put a reverse proxy with TLS in front to publish it.
+        ports:
+            - "127.0.0.1:${PORT:-3001}:3001"
+        read_only: true
+        cap_drop: [ALL]
+        security_opt: ["no-new-privileges:true"]

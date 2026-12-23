@@ -1,113 +1,124 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
-	handleListTrovesStrategies,
-	handleGetTrovesPosition,
-	handleTrovesDeposit,
-	handleTrovesWithdraw,
-} from "../handlers/index.js";
-import { withErrorHandling } from "./error-handling.js";
+	prepareTrovesDeposit,
+	prepareTrovesWithdraw,
+	type TrovesAmounts,
+} from "../../services/troves/operations.js";
+import { getTrovesPositions } from "../../services/troves/positions.js";
+import { presentTrovesPosition, presentTrovesStrategy } from "../../services/troves/present.js";
+import { listTrovesStrategies } from "../../services/troves/strategies.js";
+import { openWallet } from "../../services/wallet/context.js";
+import type { ToolRegistry } from "../registry.js";
+import { addressInput } from "./wallet.js";
 
-export function registerTrovesTools(server: McpServer): number {
-	server.registerTool(
+const secondAmount = {
+	amount2: z
+		.string()
+		.optional()
+		.describe("Amount of the second token. Required when the strategy has two deposit tokens"),
+	token2: z
+		.string()
+		.optional()
+		.describe("Second token, such as 'ETH'. Required when the strategy has two deposit tokens"),
+};
+
+const toAmounts = ({
+	strategy_id,
+	...amounts
+}: Omit<TrovesAmounts, "strategyId"> & { strategy_id: string }): TrovesAmounts => ({
+	strategyId: strategy_id,
+	...amounts,
+});
+
+export function registerTrovesTools(tools: ToolRegistry): void {
+	tools.query(
+		"troves",
 		"list_troves_strategies",
 		{
+			title: "Troves strategies",
 			description:
-				"List all active Troves DeFi vault strategies on Starknet. Shows APY, TVL, risk factor, deposit tokens, and protocols. Use this FIRST to discover available strategies before depositing.",
-			inputSchema: z.object({}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+				"List the vault strategies of Troves (mainnet only) with APY, TVL, deposit tokens, status and Troves' own risk rating (higher is riskier). open: false means StarkFi makes no deposits into it: Troves takes none, or this version does not know its vault. Use it to find a strategy id before a deposit.",
+			input: {},
 		},
-		withErrorHandling(handleListTrovesStrategies)
+		async () => ({
+			strategies: (await listTrovesStrategies(await openWallet("public"))).map(
+				presentTrovesStrategy
+			),
+		})
 	);
 
-	server.registerTool(
+	tools.query(
+		"troves",
 		"get_troves_position",
 		{
+			title: "Troves positions",
 			description:
-				"Get the user's position in a specific Troves strategy. Shows vault shares, underlying token amounts, and strategy details.",
-			inputSchema: z.object({
+				"Get an account's positions in Troves strategies and what they are worth in the deposit tokens. Strategies listed under 'unavailable' could not be read; do not treat them as empty.",
+			input: {
 				strategy_id: z
 					.string()
-					.describe(
-						"Troves strategy ID (e.g. 'evergreen_strk', 'ekubo_cl_strketh'). Use list_troves_strategies to find IDs."
-					),
-			}),
-			annotations: { readOnlyHint: true, destructiveHint: false },
+					.optional()
+					.describe("One strategy, such as 'evergreen_strk'. Default: all of them"),
+				address: addressInput,
+			},
 		},
-		withErrorHandling(handleGetTrovesPosition)
+		async ({ strategy_id, address }) => {
+			const ctx = await openWallet("account", { address });
+			const { positions, unavailable } = await getTrovesPositions(ctx, strategy_id);
+			return {
+				address: ctx.wallet.address,
+				network: ctx.network,
+				positions: positions.map(presentTrovesPosition),
+				...(unavailable.length > 0 ? { unavailable } : {}),
+			};
+		}
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"troves",
 		"troves_deposit",
 		{
+			title: "Deposit into a Troves strategy",
 			description:
-				"Deposit tokens into a Troves DeFi vault strategy. ALWAYS call list_troves_strategies first to show available strategies and check depositTokens. For dual-asset strategies (e.g. Ekubo CL LP pools with 2 deposit tokens), you MUST provide amount2 and token2.",
-			inputSchema: z.object({
-				strategy_id: z.string().describe("Troves strategy ID to deposit into"),
-				amount: z.string().describe("Amount to deposit (e.g. '100', '0.5')"),
+				"Deposit tokens into a Troves strategy. Call list_troves_strategies first for the id and the deposit tokens. A strategy with two deposit tokens needs amount2 and token2; it takes both in its current ratio, up to the amounts given.",
+			input: {
+				strategy_id: z.string().describe("Strategy id from list_troves_strategies"),
+				amount: z.string().describe("Amount, such as '100', or 'max'"),
 				token: z
 					.string()
 					.optional()
 					.describe(
-						"Token symbol to deposit (default: STRK). Must match a strategy's deposit token."
+						"Token of 'amount'; one of the strategy's deposit tokens. Default: STRK"
 					),
-				amount2: z
-					.string()
-					.optional()
-					.describe(
-						"Second token amount for dual-asset strategies (e.g. '0.005'). Required when strategy has 2 deposit tokens."
-					),
-				token2: z
-					.string()
-					.optional()
-					.describe(
-						"Second token symbol for dual-asset strategies (e.g. 'ETH'). Required when strategy has 2 deposit tokens."
-					),
-			}),
-			annotations: {
-				readOnlyHint: false,
-				destructiveHint: true,
-				idempotentHint: false,
+				...secondAmount,
 			},
 		},
-		withErrorHandling(handleTrovesDeposit)
+		(ctx, input) => prepareTrovesDeposit(ctx, toAmounts(input))
 	);
 
-	server.registerTool(
+	tools.transaction(
+		"troves",
 		"troves_withdraw",
 		{
+			title: "Withdraw from a Troves strategy",
 			description:
-				"Withdraw tokens from a Troves DeFi vault strategy. Call get_troves_position first to check the user's current position. For dual-asset strategies, provide amount2 and token2.",
-			inputSchema: z.object({
-				strategy_id: z.string().describe("Troves strategy ID to withdraw from"),
-				amount: z.string().describe("Amount to withdraw (e.g. '50', '0.25')"),
+				"Withdraw tokens from a Troves strategy. Call get_troves_position first for what is there. Some strategies pay out later instead of in the transaction; the result's note says so. A strategy with two tokens needs amount2 and token2, unless amount is 'max'.",
+			input: {
+				strategy_id: z.string().describe("Strategy id from get_troves_position"),
+				amount: z
+					.string()
+					.describe(
+						"Amount of the token (not of shares), such as '50', or 'max' for everything"
+					),
 				token: z
 					.string()
 					.optional()
 					.describe(
-						"Token symbol to withdraw (default: STRK). Must match a strategy's deposit token."
+						"Token of 'amount'; one of the strategy's deposit tokens. Default: STRK"
 					),
-				amount2: z
-					.string()
-					.optional()
-					.describe(
-						"Second token amount for dual-asset strategies. Required when strategy has 2 deposit tokens."
-					),
-				token2: z
-					.string()
-					.optional()
-					.describe(
-						"Second token symbol for dual-asset strategies. Required when strategy has 2 deposit tokens."
-					),
-			}),
-			annotations: {
-				readOnlyHint: false,
-				destructiveHint: true,
-				idempotentHint: false,
+				...secondAmount,
 			},
 		},
-		withErrorHandling(handleTrovesWithdraw)
+		(ctx, input) => prepareTrovesWithdraw(ctx, toAmounts(input))
 	);
-
-	return 4;
 }
