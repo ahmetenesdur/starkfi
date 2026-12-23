@@ -60,7 +60,7 @@ Set these variables in `.env`:
 | `BOT_ENCRYPTION_SECRET` | 64 hex characters, from `openssl rand -hex 32` |
 | `STARKFI_SERVER_URL` | Your auth server |
 
-- **Use Node.js 22.12 or later.** The bot starts `starkfi@latest`, which needs it. The bot's `Dockerfile` uses Node.js 24.
+- **Use Node.js 22.18 or later.** The build of the bot needs it. The bot's `Dockerfile` uses Node.js 24.
 - **Set limits for all users** in the bot's environment, for example `STARKFI_MAX_TX_USD`. The bot passes its environment to every MCP server it starts.
 - **Never set `STARKFI_PRIVATE_KEY` there.** Every user of the bot would then act with that wallet.
 - To let users look but not act, set `STARKFI_MCP_READ_ONLY=true`.
