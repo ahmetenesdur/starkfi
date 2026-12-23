@@ -12,55 +12,74 @@ window.addEventListener("load", () => {
 	document.head.append(script);
 });
 
-const HIDDEN = ["opacity-0", "translate-y-8"];
-
-// The margin counts from the top of a section. A share of its height would never fit on a small screen
-// for the tallest ones, which would then stay hidden.
-const revealObserver = new IntersectionObserver(
-	(entries) => {
-		entries
-			.filter((entry) => entry.isIntersecting)
-			.forEach((entry, index) => {
-				setTimeout(() => entry.target.classList.remove(...HIDDEN), index * 100);
-				revealObserver.unobserve(entry.target);
-			});
-	},
-	{ rootMargin: "0px 0px -10% 0px" }
-);
-
-function revealOnScroll() {
-	for (const section of document.querySelectorAll(".reveal-on-scroll")) {
-		// What is on screen by now has been seen, hiding it would make the page flash.
-		if (section.getBoundingClientRect().top < window.innerHeight) continue;
-
-		section.classList.add(...HIDDEN, "transition-all", "duration-1000", "ease-out");
-		revealObserver.observe(section);
-	}
+// Copy buttons. If the browser refuses, the command is still there to select.
+const status = document.getElementById("copied");
+for (const button of document.querySelectorAll("[data-copy]")) {
+	const label = button.querySelector("span");
+	button.addEventListener("click", async () => {
+		try {
+			await navigator.clipboard.writeText(button.dataset.copy);
+		} catch {
+			return;
+		}
+		label.textContent = "Copied";
+		status.textContent = `Copied ${button.dataset.copy}`;
+		setTimeout(() => {
+			label.textContent = "Copy";
+			status.textContent = "";
+		}, 1800);
+	});
 }
 
-function followPointer() {
-	for (const button of document.querySelectorAll(".magnetic-btn")) {
-		button.addEventListener("mousemove", (event) => {
-			const rect = button.getBoundingClientRect();
-			const x = event.clientX - rect.left - rect.width / 2;
-			const y = event.clientY - rect.top - rect.height / 2;
-			button.style.transform = `translate(${x * 0.2}px, ${y * 0.2}px) scale(1.02)`;
-		});
-		button.addEventListener("mouseleave", () => {
-			button.style.transform = "";
-		});
+if (matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+	// The commands type themselves once they come into view. Already in view? Then they just stand there.
+	const session = document.querySelector(".session");
+	if (session.getBoundingClientRect().top >= innerHeight) {
+		session.classList.add("wait");
+		const typing = new IntersectionObserver(
+			([{ isIntersecting }]) => {
+				if (!isIntersecting) return;
+				typing.disconnect();
+				session.classList.replace("wait", "type");
+			},
+			{ rootMargin: "0px 0px -20% 0px" }
+		);
+		typing.observe(session);
 	}
 
-	for (const card of document.querySelectorAll(".spotlight-card")) {
-		card.addEventListener("mousemove", (event) => {
-			const rect = card.getBoundingClientRect();
-			card.style.setProperty("--mouse-x", `${event.clientX - rect.left}px`);
-			card.style.setProperty("--mouse-y", `${event.clientY - rect.top}px`);
-		});
-	}
-}
+	// The light in the opening scene follows the pointer, and moves on as the scene scrolls away.
+	// The five pictures are the same scene lit from left to right; fading between neighbours moves the light.
+	const stage = document.querySelector(".stage");
+	const layers = [...stage.querySelectorAll("img")];
+	let light = 0.5;
+	let pointer = 0.5;
+	let frame = 0;
 
-if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-	revealOnScroll();
-	followPointer();
+	const step = () => {
+		const scrolled = Math.min(1, scrollY / stage.offsetHeight);
+		const goal = pointer + (1 - pointer) * scrolled;
+		light += (goal - light) * 0.08;
+		layers.forEach((layer, i) => {
+			if (i)
+				layer.style.opacity = Math.min(1, Math.max(0, light * (layers.length - 1) - i + 1));
+		});
+		frame = Math.abs(goal - light) > 0.001 ? requestAnimationFrame(step) : 0;
+	};
+	const follow = () => {
+		frame ||= requestAnimationFrame(step);
+	};
+
+	// First let the light come on, which styles.css does.
+	Promise.allSettled(
+		stage.getAnimations({ subtree: true }).map((animation) => animation.finished)
+	).then(() => {
+		stage.classList.add("live");
+		step();
+		addEventListener("scroll", follow, { passive: true });
+		if (!matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+		stage.parentElement.addEventListener("pointermove", (event) => {
+			pointer = 0.3 + 0.5 * (event.clientX / innerWidth);
+			follow();
+		});
+	});
 }
