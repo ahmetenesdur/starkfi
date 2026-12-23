@@ -5,13 +5,50 @@
 @source "../node_modules/fumadocs-ui/dist/**/*.js";
 @source "../node_modules/fumadocs-core/dist/**/*.js";
 
-/* StarkFi brand overrides — monochrome zinc/silver matching landing page */
+/* The colors of the landing page, see landing/styles.css. */
 :root {
-	--color-fd-primary: oklch(44.2% 0.017 285.786); /* zinc-600 #52525b — zinc-500 is too faint */
+	--color-fd-background: #f7f7fb;
+	--color-fd-foreground: #16163a;
+	--color-fd-muted: #ededf5;
+	--color-fd-muted-foreground: #51517a;
+	--color-fd-popover: #fff;
+	--color-fd-popover-foreground: #16163a;
+	--color-fd-card: #fff;
+	--color-fd-card-foreground: #16163a;
+	--color-fd-border: #d0d0e3;
+	/* The landing page's coral is too light for text on a light background. */
+	--color-fd-primary: #b93a1e;
+	--color-fd-primary-foreground: #fff;
+	--color-fd-secondary: #ededf5;
+	--color-fd-secondary-foreground: #16163a;
+	--color-fd-accent: #e3e3ef;
+	--color-fd-accent-foreground: #16163a;
+	--color-fd-ring: #ff7458;
 	--fd-layout-width: 1400px;
 }
 
 .dark {
-	--color-fd-primary: oklch(87.1% 0.006 286); /* zinc-300 #d4d4d8 — bright silver */
-	--color-fd-background: oklch(14.5% 0.005 286); /* zinc-950 #09090b */
+	--color-fd-background: #11112b;
+	--color-fd-foreground: #f4f4fb;
+	--color-fd-muted: #1a1a3e;
+	--color-fd-muted-foreground: #b3b3d2;
+	--color-fd-popover: #1a1a3e;
+	--color-fd-popover-foreground: #f4f4fb;
+	--color-fd-card: #1a1a3e;
+	--color-fd-card-foreground: #f4f4fb;
+	--color-fd-border: #30305e;
+	--color-fd-primary: #ff8a73;
+	--color-fd-primary-foreground: #16122e;
+	--color-fd-secondary: #1f1f48;
+	--color-fd-secondary-foreground: #f4f4fb;
+	--color-fd-accent: #2a2a58;
+	--color-fd-accent-foreground: #f4f4fb;
+	--color-fd-ring: #ff7458;
+}
+
+/* The theme sets its own grays for the sidebar. */
+.dark #nd-sidebar {
+	--color-fd-muted: #1f1f48;
+	--color-fd-secondary: #1f1f48;
+	--color-fd-muted-foreground: #b3b3d2;
 }

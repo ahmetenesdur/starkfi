@@ -4,5 +4,3 @@ pnpm-lock.yaml
 *.md
 *.mdx
 .github/
-landing/index.html
-landing/styles.css
