@@ -1,3 +1,6 @@
+import { HTTPException } from "hono/http-exception";
+import { log } from "./logger.js";
+
 export class ApiError extends Error {
 	constructor(
 		public readonly statusCode: number,
@@ -25,12 +28,18 @@ export function errorResponse(error: unknown): {
 		};
 	}
 
-	// Log internal errors for observability
-	if (error instanceof Error) {
-		console.error("[INTERNAL_ERROR]", error.message, error.stack);
-	} else {
-		console.error("[INTERNAL_ERROR]", error);
+	// Hono's validator throws this for a body it cannot parse, before the schema runs.
+	if (error instanceof HTTPException && error.status === 400) {
+		return {
+			status: 400,
+			body: { error: { code: "VALIDATION_ERROR", message: `${error.message}.` } },
+		};
 	}
+
+	log.error("INTERNAL_ERROR", {
+		error,
+		stack: error instanceof Error ? error.stack : undefined,
+	});
 
 	const message =
 		process.env.NODE_ENV === "production"

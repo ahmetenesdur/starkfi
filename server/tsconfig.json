@@ -1,24 +1,19 @@
 {
 	"compilerOptions": {
-		"target": "ES2022",
-		"module": "ESNext",
-		"moduleResolution": "bundler",
-		"outDir": "dist",
+		"target": "ES2023",
+		"lib": ["ES2024"],
+		"module": "NodeNext",
+		"types": ["node"],
 		"rootDir": ".",
+		"outDir": "dist",
+		"sourceMap": true,
 		"strict": true,
-		"esModuleInterop": true,
+		"noUncheckedIndexedAccess": true,
+		"noImplicitOverride": true,
+		"noFallthroughCasesInSwitch": true,
 		"skipLibCheck": true,
 		"forceConsistentCasingInFileNames": true,
-		"resolveJsonModule": true,
-		"declaration": true,
-		"declarationMap": true,
-		"sourceMap": true,
-		"lib": ["ES2022", "DOM"],
-		"types": ["node"],
-		"baseUrl": ".",
-		"paths": {
-			"@/*": ["src/*"]
-		}
+		"resolveJsonModule": true
 	},
 	"include": ["src/**/*.ts"],
 	"exclude": ["node_modules", "dist"]

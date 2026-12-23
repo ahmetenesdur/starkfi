@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { sign } from "hono/jwt";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -17,17 +17,26 @@ vi.mock("@privy-io/node", async (importOriginal) => ({
 	},
 }));
 
+// Each test gets its own user, because the server remembers session epochs between requests.
+let users = 0;
+let userId = "";
+
 /** Sets the session epoch stored in the user's Privy metadata. */
 function storedEpoch(epoch: number | undefined) {
 	privyUsers._get.mockResolvedValue({
-		id: "did:privy:abc",
+		id: userId,
 		custom_metadata: epoch === undefined ? {} : { session_epoch: epoch },
 	});
 }
 
 beforeEach(() => {
+	userId = `did:privy:user-${++users}`;
 	privyUsers._get.mockReset();
 	storedEpoch(undefined);
+});
+
+afterEach(() => {
+	vi.useRealTimers();
 });
 
 const app = new Hono();
@@ -41,7 +50,7 @@ app.onError((err, c) => {
 const now = () => Math.floor(Date.now() / 1000);
 
 const validClaims = () => ({
-	userId: "did:privy:abc",
+	userId,
 	walletId: "wallet-1",
 	walletAddress: "0x1",
 	iss: JWT_ISSUER,
@@ -57,7 +66,7 @@ function call(token: string) {
 describe("authMiddleware", () => {
 	it("accepts tokens issued by generateToken", async () => {
 		const token = await generateToken({
-			userId: "did:privy:abc",
+			userId,
 			walletId: "wallet-1",
 			walletAddress: "0x1",
 			sessionEpoch: 0,
@@ -79,12 +88,14 @@ describe("authMiddleware", () => {
 		expect(await res.json()).toMatchObject({ error: { code: "SESSION_REVOKED" } });
 	});
 
-	it("accepts a token from before revocation existed until the user logs out", async () => {
+	it("treats a token from before revocation existed as issued before the first logout", async () => {
 		const legacy = await sign(validClaims(), config.JWT_SECRET);
-
 		expect((await call(legacy)).status).toBe(200);
+
+		userId = `did:privy:user-${++users}`;
 		storedEpoch(1);
-		expect((await call(legacy)).status).toBe(401);
+		const legacyOfLoggedOutUser = await sign(validClaims(), config.JWT_SECRET);
+		expect((await call(legacyOfLoggedOutUser)).status).toBe(401);
 	});
 
 	it("rejects a token whose user no longer exists", async () => {
@@ -129,5 +140,55 @@ describe("authMiddleware", () => {
 
 	it("rejects requests without a token", async () => {
 		expect((await app.request("/protected")).status).toBe(401);
+	});
+});
+
+describe("session epochs remembered between requests", () => {
+	const tokenOfEpoch = (sessionEpoch: number) =>
+		sign({ ...validClaims(), sessionEpoch }, config.JWT_SECRET);
+
+	it("asks Privy once for a burst of requests, not once per request", async () => {
+		const token = await tokenOfEpoch(0);
+
+		for (let i = 0; i < 5; i++) expect((await call(token)).status).toBe(200);
+
+		expect(privyUsers._get).toHaveBeenCalledOnce();
+	});
+
+	it("honours a logout on another instance within 15 seconds", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		const token = await tokenOfEpoch(0);
+		expect((await call(token)).status).toBe(200);
+
+		storedEpoch(1);
+		vi.setSystemTime(Date.now() + 15_000);
+
+		const res = await call(token);
+		expect(res.status).toBe(401);
+		expect(await res.json()).toMatchObject({ error: { code: "SESSION_REVOKED" } });
+	});
+
+	it("counts the 15 seconds from the start of a slow read", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		const token = await tokenOfEpoch(0);
+		privyUsers._get.mockImplementationOnce(async () => {
+			vi.setSystemTime(Date.now() + 9_000);
+			return { id: userId, custom_metadata: {} };
+		});
+		expect((await call(token)).status).toBe(200);
+
+		storedEpoch(1);
+		vi.setSystemTime(Date.now() + 6_000);
+
+		expect((await call(token)).status).toBe(401);
+	});
+
+	it("accepts at once a token issued after a logout on another instance", async () => {
+		expect((await call(await tokenOfEpoch(0))).status).toBe(200);
+
+		storedEpoch(1);
+
+		expect((await call(await tokenOfEpoch(1))).status).toBe(200);
+		expect((await call(await tokenOfEpoch(0))).status).toBe(401);
 	});
 });
