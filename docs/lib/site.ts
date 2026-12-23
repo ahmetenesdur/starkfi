@@ -14,10 +14,10 @@ export const baseOpenGraph = {
 	locale: "en_US",
 	images: [
 		{
-			url: "/og-image.png",
-			width: 3600,
-			height: 1890,
-			alt: "StarkFi: DeFi on Starknet, from the command line and for AI agents",
+			url: "/og-image.jpg",
+			width: 2400,
+			height: 1260,
+			alt: "The StarkFi mark, an arrow and a star, made of steel on a black tile",
 		},
 	],
 } satisfies Metadata["openGraph"];
