@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
 ### Added
 
 - Wallets on your own machine, without an auth server: `auth create`, `auth import`, `auth use` and `auth export`. The key is encrypted with a password in a keystore that starkli can read too. `STARKFI_PRIVATE_KEY` works as well.
@@ -296,7 +298,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Swaps through Fibrous, lending on Vesu, STRK staking, balances and transfers.
 - Gas payment in other tokens and sponsored transactions through a paymaster.
 
-[Unreleased]: https://github.com/ahmetenesdur/starkfi/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/ahmetenesdur/starkfi/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/ahmetenesdur/starkfi/releases/tag/v0.9.0
 [0.8.0]: https://github.com/ahmetenesdur/starkfi/releases/tag/v0.8.0
 [0.7.2]: https://www.npmjs.com/package/starkfi/v/0.7.2
 [0.7.1]: https://www.npmjs.com/package/starkfi/v/0.7.1

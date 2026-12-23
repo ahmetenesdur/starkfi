@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires Node.js 22.12 or later and internet access.
 metadata:
     author: ahmetenesdur
-    version: "0.8.0"
+    version: "0.9.0"
 allowed-tools: >-
     Bash(npx starkfi@latest portfolio *)
     Bash(npx starkfi@latest status *)

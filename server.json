@@ -3,7 +3,7 @@
 	"name": "io.github.ahmetenesdur/starkfi",
 	"title": "StarkFi",
 	"description": "Starknet DeFi with simulation and spending limits: swaps, staking, lending, vaults, recurring buys.",
-	"version": "0.8.0",
+	"version": "0.9.0",
 	"websiteUrl": "https://docs.starkfi.app/docs/mcp",
 	"repository": {
 		"url": "https://github.com/ahmetenesdur/starkfi",
@@ -14,7 +14,7 @@
 			"registryType": "npm",
 			"registryBaseUrl": "https://registry.npmjs.org",
 			"identifier": "starkfi",
-			"version": "0.8.0",
+			"version": "0.9.0",
 			"runtimeHint": "npx",
 			"runtimeArguments": [
 				{
