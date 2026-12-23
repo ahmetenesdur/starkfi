@@ -1,177 +1,75 @@
 ---
-title: Batch Command
-description: Combine multiple DeFi operations into a single atomic transaction
+title: Batch
+description: Several operations in one transaction, all of them or none
 ---
 
-> **Prerequisite:** Requires an active authenticated session. Run `starkfi auth login` first.
+A batch puts 2 to 10 operations into one transaction. If one of them fails, none takes effect. You also pay the network fee once instead of for every step.
 
-## Overview
+## Run a batch
 
-The `batch` command lets you combine multiple operations — swaps, staking, lending (supply, borrow, repay, withdraw), sends, DCA orders, and Troves vault deposits/withdrawals — into a single atomic Starknet transaction using multicall. All operations succeed together or revert together.
-
-## Usage
+Each operation is an option with its details in quotation marks:
 
 ```bash
-starkfi batch [--swap "..."] [--stake "..."] [--supply "..."] [--send "..."] [--borrow "..."] [--repay "..."] [--withdraw "..."] [--dca-create "..."] [--dca-cancel "..."] [--troves-deposit "..."] [--troves-withdraw "..."] [flags]
+starkfi batch --swap "100 USDC STRK" --stake "50 STRK karnot" --simulate
 ```
 
-At least **2 operations** are required per batch. Each flag can be repeated.
+```text
+✔ Simulation passed; nothing was sent
+  Operations         swap: amount in 100 USDC, expected amount out 1826.36487684449636589 STRK, ...
+                     stake: amount 50 STRK, validator Karnot, pool 0x07d6...a104, commission percent 5
+  ...
+  Balance changes    -100 USDC
+                     +1776.36487684449636589 STRK
+  Estimated fee      0.77322307910424768 STRK
+  Estimated fee USD  $0.04
+  Call count         4
+```
 
-**Flags:**
+Run it again without `--simulate` to send it.
 
-| Flag                                     | Description                     |
-| ---------------------------------------- | ------------------------------- |
-| `--swap "<amount> <from> <to>"`          | Swap tokens                     |
-| `--stake "<amount> <token> <validator>"` | Stake tokens                    |
-| `--supply "<amount> <token> <pool>"`     | Supply to lending pool          |
-| `--send "<amount> <token> <recipient>"`  | Send tokens                     |
-| `--borrow "<col_amt> <col_token> <bor_amt> <bor_token> <pool>"` | Borrow from lending pool |
-| `--repay "<amount> <token> <col_token> <pool>"` | Repay lending debt       |
-| `--withdraw "<amount> <token> <pool>"`   | Withdraw from lending pool      |
-| `--dca-create "<amount> <sell> <buy> <perCycle> [frequency]"` | Create DCA order   |
-| `--dca-cancel "<orderId>"`             | Cancel DCA order                |
-| `--troves-deposit "<amount> <strategy> [token]"` | Deposit into Troves vault      |
-| `--troves-withdraw "<amount> <strategy> [token]"` | Withdraw from Troves vault    |
-| `--simulate`                             | Estimate fees without executing |
-| `--json`                                 | Output raw JSON                 |
+## Order matters
+
+Operations run in the order you write them. A later one can spend what an earlier one returns. This takes supplied STRK out of a lending pool and sells it:
+
+```bash
+starkfi batch --withdraw "1000 STRK Prime" --swap "1000 STRK USDC" --simulate
+```
+
+After a swap, only its guaranteed minimum can be spent, because the exact result is not known in advance. Leave some room between the two amounts.
+
+`max` means everything the account will have at that point, including what it held before the batch. `--swap "100 USDC STRK" --stake "max STRK karnot"` stakes all your STRK, not only the STRK you just bought.
 
 ## Operations
 
-### Swap
+| Option | Format | Guide |
+| --- | --- | --- |
+| `--swap` | `"100 USDC ETH"` | [Trading](/docs/cli/trading) |
+| `--send` | `"10 STRK 0x04a3..."` | [Wallet](/docs/cli/wallet#send-tokens) |
+| `--stake` | `"50 STRK karnot"` | [Staking](/docs/cli/staking) |
+| `--lst-stake`, `--lst-redeem` | `"50 STRK"` | [Liquid staking](/docs/cli/lst) |
+| `--supply`, `--withdraw` | `"200 USDC Prime"` | [Lending](/docs/cli/lending) |
+| `--borrow` | `"0.5 ETH 500 USDC Prime"`: collateral, then loan | [Lending](/docs/cli/lending) |
+| `--repay` | `"100 USDC ETH Prime"`: amount, then collateral token | [Lending](/docs/cli/lending) |
+| `--dca-create` | `"100 STRK USDC 10 P1D"`: total, pair, per cycle, interval | [Recurring buys](/docs/cli/dca) |
+| `--dca-cancel` | `"8c0d0035-..."` | [Recurring buys](/docs/cli/dca) |
+| `--troves-deposit`, `--troves-withdraw` | `"100 STRK evergreen_strk"` | [Vaults](/docs/cli/troves) |
 
-```bash
---swap "<amount> <fromToken> <toToken>"
+You can use an option more than once. Lending operations take the pool as one word: use the address of a pool whose name contains spaces.
+
+Swaps in a batch go to the provider that leaves you with most, like those of `trade`, and allow 1% slippage. To set either yourself, use [`trade` or `multi-swap`](/docs/cli/trading).
+
+## What can go wrong
+
+**One operation cannot be prepared.** The error names it by its position, and nothing is sent:
+
+```text
+✖ Operation 2: Not enough USDC: 500000 USDC needed, 88501.91712 USDC available.
 ```
 
-### Stake
+**Two operations change the same loan.** Each is checked against the state before the batch, so the health factor of the second would be wrong. StarkFi refuses that, and also two changes to the same token supplied to one pool. Combine the two into one operation, or send them one after the other. To borrow, swap and borrow again on one loan, use a transaction for each round. In the same way, a withdrawal from a Troves strategy cannot follow another operation on that strategy.
 
-```bash
---stake "<amount> <token> <validator>"
-```
+**An operation starts a waiting period.** A batch does not shorten it. Liquid staking redemptions pay out later, so a later operation cannot use the asset they return.
 
-### Supply (Lending)
+**The limits count the whole batch.** Everything the operations spend is added up, also when one spends what another has just returned. See [Spending limits](/docs/cli/limits).
 
-```bash
---supply "<amount> <token> <pool>"
-```
-
-### Send
-
-```bash
---send "<amount> <token> <recipient>"
-```
-
-### Borrow (Lending)
-
-```bash
---borrow "<collateral_amount> <collateral_token> <borrow_amount> <borrow_token> <pool>"
-```
-
-Example: `--borrow "0.5 ETH 500 USDC Prime"`
-
-### Repay (Lending)
-
-```bash
---repay "<amount> <token> <collateral_token> <pool>"
-```
-
-Example: `--repay "100 USDC ETH Prime"`
-
-### Withdraw (Lending)
-
-```bash
---withdraw "<amount> <token> <pool>"
-```
-
-Example: `--withdraw "200 USDC Prime"`
-
-### DCA Create
-
-```bash
---dca-create "<amount> <sell> <buy> <perCycle> [frequency]"
-```
-
-### DCA Cancel
-
-```bash
---dca-cancel "<orderId>"
-```
-
-### Troves Deposit
-
-```bash
---troves-deposit "<amount> <strategy_id> [token]"
-```
-
-Example: `--troves-deposit "100 evergreen_strk"`
-
-### Troves Withdraw
-
-```bash
---troves-withdraw "<amount> <strategy_id> [token]"
-```
-
-Example: `--troves-withdraw "50 evergreen_strk"`
-
-## Examples
-
-Swap ETH to USDC, then stake STRK — all in one transaction:
-
-```bash
-starkfi batch \
-  --swap "0.1 ETH USDC" \
-  --stake "100 STRK karnot"
-```
-
-Withdraw from lending and swap — atomically:
-
-```bash
-starkfi batch \
-  --withdraw "200 USDC Prime" \
-  --swap "200 USDC ETH"
-```
-
-Repay debt and stake with remaining tokens:
-
-```bash
-starkfi batch \
-  --repay "100 USDC ETH Prime" \
-  --stake "50 STRK karnot"
-```
-
-Borrow and swap in a single transaction:
-
-```bash
-starkfi batch \
-  --borrow "0.5 ETH 500 USDC Prime" \
-  --swap "250 USDC STRK"
-```
-
-Swap and deposit into a vault:
-
-```bash
-starkfi batch \
-  --swap "100 USDC STRK" \
-  --troves-deposit "100 STRK evergreen_strk"
-```
-
-## How It Works
-
-1. Each operation is translated into on-chain calls (approve + execute)
-2. All calls are composed using Starkzap's `TxBuilder`
-3. Everything executes atomically — if any operation fails, the entire batch reverts
-4. Each flag can be repeated — up to 3 swap pairs per batch
-
-## Simulation
-
-Test your batch without executing:
-
-```bash
-starkfi batch --swap "0.1 ETH USDC" --stake "100 STRK karnot" --simulate
-```
-
-Returns estimated gas fee, call count, and validates all operations without spending gas.
-
----
-
-> **MCP equivalent:** [Trade Tools — batch_execute](/docs/mcp/tools-trade#batch_execute) — same operations available as a single MCP tool
+Options: [`batch`](/docs/cli/reference#batch). For agents: [`batch_execute`](/docs/mcp/tools-trade#batch_execute).

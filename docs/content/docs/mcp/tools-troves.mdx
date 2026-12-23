@@ -1,117 +1,57 @@
 ---
-title: Troves Tools
-description: MCP tools for DeFi yield vault strategies — list, deposit, withdraw, and check positions
+title: Troves tools
+description: Yield vaults on Troves.
 ---
 
-## Overview
+{/* Generated from the source code by `pnpm docs:generate`. Do not edit. */}
 
-Troves MCP tools let AI agents interact with DeFi yield vault strategies on Starknet. Strategies range from single-asset vaults to LP strategies and leveraged positions — all audited and managed by the Troves protocol.
+Start the server with `--toolsets troves` to register only this group.
 
-> **Agent tip:** Always call `list_troves_strategies` to validate a strategy exists and check its risk profile before depositing.
+## list_troves_strategies
 
-## Tools
+Troves strategies. Reads only.
 
-### `list_troves_strategies`
+List the vault strategies of Troves (mainnet only) with APY, TVL, deposit tokens, status and Troves' own risk rating (higher is riskier). open: false means StarkFi makes no deposits into it: Troves takes none, or this version does not know its vault. Use it to find a strategy id before a deposit.
 
-| Property | Value |
-| --- | --- |
-| **Type** | read |
-| **Description** | List all active Troves vault strategies with APY, TVL, and risk tier |
+No inputs.
 
-**Input Schema:**
+## get_troves_position
 
-No required parameters.
+Troves positions. Reads only.
 
-**Response:**
+Get an account's positions in Troves strategies and what they are worth in the deposit tokens. Strategies listed under 'unavailable' could not be read; do not treat them as empty.
 
-```json
-{
-  "strategies": [
-    {
-      "id": "evergreen_strk",
-      "name": "STRK Evergreen",
-      "apy": "5.23%",
-      "tvlUsd": "$2.02K",
-      "depositTokens": ["STRK"],
-      "riskFactor": 1.1,
-      "isAudited": true,
-      "status": "Active"
-    }
-  ]
-}
-```
-
----
-
-### `get_troves_position`
-
-| Property | Value |
-| --- | --- |
-| **Type** | read |
-| **Description** | User vault position — shares and underlying asset value |
-
-**Input Schema:**
-
-| Parameter | Type | Required | Description |
+| Input | Type | Required | Description |
 | --- | --- | --- | --- |
-| `strategy_id` | string | ✅ | Strategy ID (e.g. `evergreen_strk`) |
+| `strategy_id` | string |  | One strategy, such as 'evergreen_strk'. Default: all of them. |
+| `address` | string |  | Another account to read (0x...). Default: the connected wallet. |
 
-**Response:**
+## troves_deposit
 
-```json
-{
-  "strategyId": "evergreen_strk",
-  "vaultAddress": "0x...",
-  "shares": "100.0",
-  "amounts": [{ "token": "STRK", "amount": "102.5" }]
-}
-```
+Deposit into a Troves strategy. Sends a transaction, or simulates it with `simulate: true`.
 
----
+Deposit tokens into a Troves strategy. Call list_troves_strategies first for the id and the deposit tokens. A strategy with two deposit tokens needs amount2 and token2; it takes both in its current ratio, up to the amounts given.
 
-### `troves_deposit`
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `strategy_id` | string | yes | Strategy id from list_troves_strategies. |
+| `amount` | string | yes | Amount, such as '100', or 'max'. |
+| `token` | string |  | Token of 'amount'; one of the strategy's deposit tokens. Default: STRK. |
+| `amount2` | string |  | Amount of the second token. Required when the strategy has two deposit tokens. |
+| `token2` | string |  | Second token, such as 'ETH'. Required when the strategy has two deposit tokens. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
-| Property | Value |
-| --- | --- |
-| **Type** | write |
-| **Description** | Deposit into a Troves vault strategy |
+## troves_withdraw
 
-**Input Schema:**
+Withdraw from a Troves strategy. Sends a transaction, or simulates it with `simulate: true`.
 
-| Parameter | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `strategy_id` | string | ✅ | — | Strategy ID |
-| `amount` | string | ✅ | — | Amount to deposit |
-| `token` | string | ❌ | `STRK` | Token symbol |
-| `simulate` | boolean | ❌ | `false` | Dry-run without executing |
+Withdraw tokens from a Troves strategy. Call get_troves_position first for what is there. Some strategies pay out later instead of in the transaction; the result's note says so. A strategy with two tokens needs amount2 and token2, unless amount is 'max'.
 
----
-
-### `troves_withdraw`
-
-| Property | Value |
-| --- | --- |
-| **Type** | write |
-| **Description** | Withdraw from a Troves vault strategy |
-
-**Input Schema:**
-
-| Parameter | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `strategy_id` | string | ✅ | — | Strategy ID |
-| `amount` | string | ✅ | — | Amount to withdraw |
-| `token` | string | ❌ | `STRK` | Token symbol |
-| `simulate` | boolean | ❌ | `false` | Dry-run without executing |
-
----
-
-## Agent Best Practices
-
-1. **List before depositing** — Call `list_troves_strategies` to verify the strategy exists and check current APY/risk
-2. **Check existing position** — Call `get_troves_position` before depositing to see current exposure
-3. **Simulate first** — Set `simulate: true` on deposit/withdraw to preview fees
-4. **Confirm with user** — Always get explicit confirmation before executing write operations
-
----
-
-> **CLI equivalents:** [Troves Commands](/docs/cli/troves) — `troves-list`, `troves-position`, `troves-deposit`, `troves-withdraw`
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `strategy_id` | string | yes | Strategy id from get_troves_position. |
+| `amount` | string | yes | Amount of the token (not of shares), such as '50', or 'max' for everything. |
+| `token` | string |  | Token of 'amount'; one of the strategy's deposit tokens. Default: STRK. |
+| `amount2` | string |  | Amount of the second token. Required when the strategy has two deposit tokens. |
+| `token2` | string |  | Second token, such as 'ETH'. Required when the strategy has two deposit tokens. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |

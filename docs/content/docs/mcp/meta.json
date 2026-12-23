@@ -3,14 +3,14 @@
 	"pages": [
 		"index",
 		"setup",
-		"tools-auth",
+		"tools-account",
 		"tools-wallet",
 		"tools-trade",
 		"tools-staking",
+		"tools-lst",
 		"tools-lending",
 		"tools-dca",
 		"tools-troves",
-		"tools-lst",
 		"tools-confidential"
 	]
 }

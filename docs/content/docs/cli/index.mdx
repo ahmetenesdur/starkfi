@@ -1,67 +1,138 @@
 ---
-title: CLI Overview
-description: All 50 StarkFi CLI commands at a glance — grouped by feature area
+title: How commands behave
+description: JSON output, exit codes, simulation, max amounts and reading other accounts
 ---
 
-> **Before you begin:** [Install StarkFi](/docs/installation) and [authenticate your wallet](/docs/authentication) before using CLI commands.
+`starkfi --help` lists the commands. `starkfi <command> --help` shows arguments, options and examples; the [command reference](/docs/cli/reference) has the same for all of them.
 
-## Command Groups
+This page covers what all commands have in common.
 
-| Group              | Commands                                                                                               | Description                    |
-| ------------------ | ------------------------------------------------------------------------------------------------------ | ------------------------------ |
-| **Authentication** | `auth login`, `auth verify`, `auth logout`                                                             | Email OTP authentication       |
-| **Wallet**         | `address`, `balance`, `send`, `deploy`                                                                 | Wallet management              |
-| **Trading**        | `trade`, `multi-swap`                                                                                  | Token swaps via Fibrous        |
-| **Staking**        | `stake`, `unstake`, `rewards`, `pools`, `validators`, `stake-status`                                   | Staking operations             |
-| **Lending**        | `lend-pools`, `lend-supply`, `lend-withdraw`, `lend-borrow`, `lend-repay`, `lend-close`, `lend-status`, `lend-monitor`, `lend-auto` | Vesu V2 lending                |
-| **DCA**            | `dca-preview`, `dca-create`, `dca-list`, `dca-cancel`                                                  | Dollar-Cost Averaging          |
-| **Troves**         | `troves-list`, `troves-position`, `troves-deposit`, `troves-withdraw`                                  | DeFi yield vaults              |
-| **LST**            | `lst-position`, `lst-stats`, `lst-stake`, `lst-redeem`, `lst-exit-all`                                 | Endur liquid staking           |
-| **Confidential**   | `conf-setup`, `conf-balance`, `conf-fund`, `conf-transfer`, `conf-withdraw`, `conf-ragequit`, `conf-rollover` | Tongo Cash (ZK privacy)  |
-| **Portfolio**      | `portfolio`, `portfolio-rebalance`                                                                                                   | DeFi dashboard & optimization  |
-| **Operations**     | `batch`                                                                                                | Atomic multicall               |
-| **Configuration**  | `config`                                                                                               | RPC, network, gas settings     |
-| **System**         | `status`, `tx-status`, `mcp-start`                                                               | Status checks, MCP server      |
+## Simulate first
 
-## Global Flags
-
-Available on all commands:
-
-| Flag         | Description                                                           |
-| ------------ | --------------------------------------------------------------------- |
-| `--json`     | Output as JSON instead of formatted table                             |
-| `--simulate` | Dry-run — estimate fees without executing (transaction commands only) |
-| `--help`     | Show help for any command                                             |
-
-## Quick Start
+Every command that sends a transaction takes `--simulate`. It shows the outcome and the fee, and sends nothing:
 
 ```bash
-# 1. Authenticate
-starkfi auth login user@example.com
-starkfi auth verify user@example.com 123456
-
-# 2. Check your wallet
-starkfi balance
-starkfi address
-
-# 3. Swap tokens
-starkfi trade 0.1 ETH USDC
-
-# 4. Check transaction
-starkfi tx-status 0x123abc...
-
-# 5. View full portfolio
-starkfi portfolio
+starkfi send 10 STRK 0x01f0...708b --simulate
 ```
 
-## Simulation
+```text
+✔ Simulation passed; nothing was sent
+  Amount             10 STRK
+  To                 0x01f0...708b
+  Mode               SIMULATION (no transaction sent)
+  Balance changes    -10 STRK
+  Estimated fee      0.022236516173575552 STRK
+  Estimated fee USD  <$0.01
+  Fee mode           gasless (paid in STRK through the paymaster)
+  Call count         1
+```
 
-Every transaction command supports `--simulate` for dry-run execution:
+- `Balance changes` leaves out the network fee. Share tokens that StarkFi does not list, such as those of a lending pool, can appear with their contract address and in their smallest unit.
+- `Blocked by` names one of [your limits](/docs/cli/limits) that would stop the real transaction. The simulation itself still counts as passed.
+- The account has to hold the tokens, but it does not have to be deployed yet. Simulating needs no password.
+
+A simulation shows the state of this moment. Prices and balances can change before you send the transaction, so StarkFi simulates again before it signs.
+
+## Confirmation
+
+A command that sends a transaction returns when the transaction is confirmed, and shows what your wallet really paid and received. If Starknet reverts it, that is an error, and nothing but the network fee is spent.
+
+If there is no confirmation within 3 minutes, the command stops with exit code 7. The transaction can still go through. Check it before you send it again:
 
 ```bash
-starkfi trade 100 USDC ETH --simulate
-starkfi send 10 STRK 0x04a3... --simulate
-starkfi batch --swap "0.1 ETH USDC" --stake "100 STRK karnot" --simulate
+starkfi tx-status 0x600a...3fe8
 ```
 
-Simulation returns estimated fees, call count, and validates the transaction without spending gas.
+```text
+  Hash           0x600a...3fe8
+  Status         reverted
+  Finality       ACCEPTED_ON_L2
+  Network        mainnet
+  Explorer URL   https://voyager.online/tx/0x600a...3fe8
+  Revert reason  The contract refused: LIMIT.
+  Fee            0.0377175666530016 STRK
+  Block number   19928850
+```
+
+`tx-status` exits with 0 for a confirmed transaction, 5 for a reverted one and 7 for a pending one.
+
+## Amounts and tokens
+
+Write amounts as plain decimal numbers: `0.5`, not `0,5` or `1e3`.
+
+Where the help says so, `max` stands for everything you have. If the token also pays your network fees, StarkFi keeps about $1 of it.
+
+Name tokens by symbol, in any letter case, or by contract address. StarkFi only accepts tokens it knows; `starkfi tokens` lists them. This keeps you from buying an imitation with the same name.
+
+## Read any account
+
+Commands that show balances or positions take `--address` and then need no wallet:
+
+```bash
+starkfi balance --address 0x04a3...
+starkfi lend-status --address 0x04a3...
+```
+
+Quotes and lists of pools, validators and vaults need neither a wallet nor an address.
+
+## JSON
+
+With `--json` a command prints exactly one JSON document to stdout, also when it fails:
+
+```bash
+starkfi quote abc USDC STRK --json
+```
+
+```json
+{
+  "success": false,
+  "code": "INVALID_AMOUNT",
+  "error": "Invalid amount \"abc\". Use a plain decimal number such as 10 or 0.5."
+}
+```
+
+Act on `code`, not on the text of `error`. [Error handling](/docs/architecture/error-handling) lists the codes. Commands that only read have no `success` field when they succeed.
+
+Amounts are decimal strings, so that no digit gets lost:
+
+```bash
+starkfi quote 1 ETH USDC --json | jq -r '.quotes[0].amountOut'
+```
+
+## Output streams
+
+Results go to stdout. Progress, questions and the link to a sent transaction go to stderr. So do errors, unless you use `--json`.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 1 | Failed for another reason; see `code` |
+| 2 | Wrong arguments or settings |
+| 3 | No wallet connected, or it is locked |
+| 4 | An external service is unreachable |
+| 5 | The transaction cannot be done now, was refused, or reverted |
+| 6 | Blocked by your spending limits |
+| 7 | Sent, but not confirmed yet: check `starkfi tx-status` before you send it again |
+| 130, 143 | Interrupted |
+
+`lend-monitor` also exits with 1 when a loan is [at risk](/docs/cli/lending#watch-the-loan).
+
+## In a script
+
+Give the script the keystore password and, better still, [limits](/docs/cli/limits) of its own:
+
+```bash
+export STARKFI_KEYSTORE_PASSWORD="$(pass show starkfi/bot)"
+export STARKFI_MAX_TX_USD=50
+
+starkfi trade 20 USDC STRK --json > result.json
+case $? in
+  0) echo "done" ;;
+  7) echo "pending: check the transaction before you retry" ;;
+  *) jq -r .error result.json ;;
+esac
+```
+
+Do not repeat a transaction blindly. After exit code 7 it may still go through, and a second one would pay twice.

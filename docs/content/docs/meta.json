@@ -2,20 +2,20 @@
 	"title": "Documentation",
 	"pages": [
 		"index",
-		"---Getting Started---",
+		"---Getting started---",
 		"installation",
 		"authentication",
 		"quick-start",
 		"configuration",
-		"---CLI Reference---",
+		"---Command line---",
 		"...cli",
-		"---MCP Server---",
+		"---MCP server---",
 		"...mcp",
+		"---Agent skills---",
+		"...skills",
 		"---Integrations---",
 		"...integrations",
 		"---Architecture---",
-		"...architecture",
-		"---Skills---",
-		"...skills"
+		"...architecture"
 	]
 }

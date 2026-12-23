@@ -1,119 +1,64 @@
 ---
 title: Portfolio
-description: Full DeFi dashboard with USD valuations
+description: Everything an account holds and owes, with USD values
 ---
 
-> **Prerequisite:** Requires an active authenticated session. Run `starkfi auth login` first.
-
-## Usage
+`starkfi portfolio` collects what an account has in the wallet and in the protocols StarkFi supports:
 
 ```bash
 starkfi portfolio
-starkfi portfolio --json
+starkfi portfolio --address 0x01f0...
 ```
 
-## What It Shows
+```text
+  Portfolio
+  Address  0x01f0...708b
+  Network  mainnet
+  Total    $1374.10
+  Assets   $1509.99
+  Debt     $135.89
 
-The portfolio command aggregates your complete DeFi state into a single dashboard view.
+  Wallet
+  Token            USD
+  ───────────────  ───────
+  602.838425 USDC  $602.53
+  0.358063 ETH     $546.29
+  435.735787 STRK  $23.97
 
-### Token Balances
+  Staking
+  Validator  Staked    Rewards         Unstaking  USD
+  ─────────  ────────  ──────────────  ─────────  ─────
+  Braavos    120 STRK  22.905975 STRK             $7.86
 
-All tokens with non-zero balances, each with USD value calculated via StarkZap pricing.
+  Liquid staking
+  Token             Worth           USD
+  ────────────────  ──────────────  ──────
+  159.726608 xSTRK  191.73217 STRK  $10.55
 
-### Staking Positions
+  Vesu lending
+  Pool   Supplied      Debt             Health  USD
+  ─────  ────────────  ───────────────  ──────  ───────
+  Prime  0.208941 ETH  135.954676 USDC  1.8348  $182.89
+```
 
-For each validator pool:
+The total is assets minus debt. Other sections appear when there is something to show: Troves vaults, liquid staking withdrawals in progress, recurring buys and your confidential balance.
 
-- Staked amount and USD value
-- Pending rewards
-- Unpooling status with cooldown end date (shown when an exit intent is active)
+## Read the numbers with care
 
-### Lending Positions
+- **USD values are estimates.** They come from AVNU's price API. A token that is hardly traded can have a price nobody would pay you. Tokens that StarkFi does not list have none here, because anyone can create a token and trade it with themselves.
+- **A missing price is not zero.** Such a token shows `unknown` and is left out of the total. The command names it.
+- **What cannot be read is named.** If a protocol does not answer, a line starting with `Missing:` says so, and the total does not contain it.
+- **Stake with some validators is not found.** The command checks the validators in `starkfi validators`. For another one, use [`starkfi stake-status`](/docs/cli/staking#see-your-stake) with its staker address.
+- **Recurring buys at AVNU show $0.** The unsold tokens are still in your wallet and are counted there.
 
-For each Vesu V2 pool:
+Your confidential balance is private, so it only appears for your own wallet, and only when `STARKFI_KEYSTORE_PASSWORD` or `STARKFI_TONGO_KEY` is set. Otherwise use `starkfi conf-balance`.
 
-- Collateral value
-- Debt value
-- Health factor and risk level
-
-### DCA Orders
-
-Lists all active Dollar-Cost Averaging orders:
-- Order ID and on-chain address
-- Provider (Avnu, Ekubo)
-- Swap status, frequency, and executed cycles count
-
-### Confidential Tongo Balance
-
-Shows privacy-focused Tongo Cash metrics:
-- Private Tongo Account Address
-- Active spendable balance
-- Pending balance (awaiting rollover)
-
-### Total Portfolio Value
-
-Sum of all token balances, staked amounts, and collateral in USD.
-
-## JSON Output
-
-For programmatic use, piping to other tools, or AI agent parsing:
+## Use it in a script
 
 ```bash
-starkfi portfolio --json
+starkfi portfolio --json | jq .totalUsdValue
 ```
 
-Returns structured data with all balances, positions, and USD valuations.
+Check that `unavailable` and `unpriced` are empty before you rely on the total. When nothing could be priced, or a debt has no price, the total is `null`.
 
----
-
-## portfolio-rebalance
-
-Rebalances your portfolio to a target allocation by executing batch swaps via Fibrous DEX aggregator.
-
-```bash
-starkfi portfolio-rebalance --target "<allocation>"
-```
-
-Target allocations are expressed as percentages per token — they must sum to 100:
-
-```bash
-starkfi portfolio-rebalance --target "50 ETH, 30 USDC, 20 STRK"
-```
-
-**Flags:**
-
-| Flag                       | Description                                                           | Required |
-| -------------------------- | --------------------------------------------------------------------- | -------- |
-| `--target <allocation>`    | Target allocation (e.g., `"50 ETH, 30 USDC, 20 STRK"`)              | Yes      |
-| `--slippage <number>`      | Slippage tolerance % (default: `1`)                                  | No       |
-| `--simulate`               | Preview plan without executing                                       | No       |
-| `--json`                   | Output raw JSON                                                      | No       |
-
-### What It Does
-
-1. **Analyzes** your current portfolio allocation (token balances with USD values)
-2. **Calculates** the difference between current and target percentages
-3. **Generates** sell/buy trades to rebalance overweight → underweight tokens
-4. **Executes** all swaps in a single atomic batch transaction via `TxBuilder`
-
-### Output
-
-Shows current allocation, target allocation, and required trades with USD amounts:
-
-- **Current Allocation** — each token's current percentage and USD value
-- **Target Allocation** — desired percentages
-- **Trades** — sell/buy actions with token, amount, and estimated USD value
-
-**Examples:**
-
-```bash
-starkfi portfolio-rebalance --target "50 ETH, 30 USDC, 20 STRK"
-starkfi portfolio-rebalance --target "60 ETH, 40 STRK" --simulate
-starkfi portfolio-rebalance --target "50 ETH, 30 USDC, 20 STRK" --slippage 2 --json
-```
-
-> **Tip:** Use `--simulate` first to preview the plan before committing real funds.
-
----
-
-> **MCP equivalent:** [Wallet Tools](/docs/mcp/tools-wallet) — `get_portfolio`, `rebalance_portfolio`
+To change what you hold, see [rebalancing](/docs/cli/trading#rebalance-the-wallet). Options: [`portfolio`](/docs/cli/reference#portfolio). For agents: [`get_portfolio`](/docs/mcp/tools-wallet#get_portfolio).

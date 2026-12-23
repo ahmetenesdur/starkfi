@@ -1,147 +1,54 @@
 ---
-title: Config Commands
-description: Manage RPC, network, gas mode, and gas token settings
+title: Settings
+description: Network, RPC endpoint and fee settings from the command line
 ---
 
-## Overview
+`starkfi config` stores the network, the RPC endpoint and how you pay network fees. [Configuration](/docs/configuration) explains what each choice means, and lists the environment variables that override them.
 
-The `config` command manages StarkFi CLI settings — RPC endpoint, network selection, and gas abstraction mode.
-
-```bash
-starkfi config <subcommand> [value]
-```
-
-## Subcommands
-
-### config list
-
-Shows all current configuration settings.
+## See the settings
 
 ```bash
 starkfi config list
 ```
 
-Displays RPC URL, network, gas mode, and any custom settings. Shows "No custom settings. Using defaults." if nothing has been configured.
-
----
-
-### config set-rpc
-
-Sets a custom RPC endpoint for Starknet operations.
-
-```bash
-starkfi config set-rpc <url>
+```text
+  Network   mainnet
+  RPC       public endpoints
+  Fee mode  gasless (paid in STRK through the paymaster)
 ```
 
-**Example:**
+Commands that change a setting print the same summary afterwards.
 
-```bash
-starkfi config set-rpc https://starknet-mainnet.g.alchemy.com/v2/<key>
+## Change them
+
+| To | Run |
+| --- | --- |
+| Pay network fees in USDC | `starkfi config set-gas-token USDC` |
+| Pay them in STRK without a paymaster | `starkfi config set-gas-token direct` |
+| Pay them in STRK through the paymaster again | `starkfi config set-gas-token default` |
+| Let a sponsor pay them | `starkfi config set-gasfree on` |
+| Use your own RPC endpoint | `starkfi config set-rpc <url>` |
+| Use the public endpoints again | `starkfi config set-rpc default` |
+| Show the endpoint with its full URL | `starkfi config get-rpc` |
+| Switch to the test network | `starkfi config set-network sepolia` |
+| Restore all defaults | `starkfi config reset` |
+
+Only one way of paying fees is active. Choosing another replaces it.
+
+## What can go wrong
+
+**The gas token is not accepted.** The error lists the choices for your network:
+
+```text
+✖ Invalid gas token "FOO". Choose one of: STRK, ETH, USDC, USDT, DAI, WBTC, USDC.e.
 ```
 
-> **Tip:** Use a custom RPC if you're hitting rate limits on the default Starkzap endpoint.
+**The account has too little of the gas token.** StarkFi says so and sends nothing. Add some, or choose a token you hold.
 
----
+**Gasfree mode has no sponsor.** Transactions fail until someone pays: your auth server needs an AVNU key, or you set `AVNU_PAYMASTER_API_KEY`. Turn the mode off with `starkfi config set-gasfree off`.
 
-### config get-rpc
+**The RPC endpoint serves another network.** StarkFi refuses to store it. Change the network first, then the endpoint: changing the network removes a custom endpoint.
 
-Shows the current RPC URL.
+Agents can change the network and the fee mode with [`config_action`](/docs/mcp/tools-account#config_action), but not the RPC endpoint.
 
-```bash
-starkfi config get-rpc
-```
-
-Returns the custom URL if set, otherwise `default (Starkzap preset)`.
-
----
-
-### config set-network
-
-Switches between mainnet and sepolia testnet.
-
-```bash
-starkfi config set-network <network>
-```
-
-| Value     | Description                |
-| --------- | -------------------------- |
-| `mainnet` | Starknet mainnet (default) |
-| `sepolia` | Starknet testnet           |
-
-**Example:**
-
-```bash
-starkfi config set-network mainnet
-starkfi config set-network sepolia
-```
-
----
-
-### config set-gasfree
-
-Enables or disables **Gasfree mode** — the developer sponsors gas fees via Paymaster.
-
-```bash
-starkfi config set-gasfree <mode>
-```
-
-| Value | Description                                           |
-| ----- | ----------------------------------------------------- |
-| `on`  | Developer sponsors gas — user pays nothing            |
-| `off` | Disable gasfree, revert to default gas payment (STRK) |
-
-> **Note:** Gasfree and Gasless modes are mutually exclusive. Enabling gasfree clears any gas token setting.
-
----
-
-### config set-gas-token
-
-Sets the token used for gas payment via Paymaster (Gasless mode).
-
-```bash
-starkfi config set-gas-token <token>
-```
-
-| Value   | Description              |
-| ------- | ------------------------ |
-| `ETH`   | Pay gas in ETH           |
-| `USDC`  | Pay gas in USDC          |
-| `USDT`  | Pay gas in USDT          |
-| `DAI`   | Pay gas in DAI           |
-| `reset` | Revert to default (STRK) |
-
-**Examples:**
-
-```bash
-starkfi config set-gas-token USDC
-starkfi config set-gas-token reset
-```
-
-> **Note:** Setting a gas token clears gasfree mode. The two modes are mutually exclusive.
-
----
-
-### config reset
-
-Resets all configuration settings to their defaults. Removes custom RPC URL, network, gas token, and gasfree mode settings.
-
-```bash
-starkfi config reset
-```
-
-> **Tip:** Use this after testing or when you want a clean slate — no need to reset each setting individually.
-
-## Gas Abstraction Modes
-
-StarkFi supports two gas abstraction modes:
-
-| Mode        | How it works                                                  | Config command                 |
-| ----------- | ------------------------------------------------------------- | ------------------------------ |
-| **Gasfree** | Developer pays all gas fees via Paymaster                     | `config set-gasfree on`        |
-| **Gasless** | User pays gas in a chosen token (default: STRK) via Paymaster | `config set-gas-token <token>` |
-
-Only one mode can be active at a time.
-
----
-
-> **MCP equivalent:** [Auth & Config Tools](/docs/mcp/tools-auth) — `config_action` with the same 7 actions
+Options: [`config`](/docs/cli/reference#config-list).

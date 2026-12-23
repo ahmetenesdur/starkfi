@@ -1,236 +1,159 @@
 ---
-title: Error Handling
-description: 36 typed error codes, retry logic, and error recovery patterns
+title: Errors
+description: Error codes, exit codes and the JSON form, and what a script or an agent should do
 ---
 
-## StarkfiError
+## The JSON form
 
-All errors in StarkFi use the custom `StarkfiError` class. Every error carries a typed `ErrorCode`, a human-readable message, and optional structured details:
-
-```typescript
-class StarkfiError extends Error {
-	constructor(
-		public readonly code: ErrorCode,
-		message: string,
-		public readonly details?: unknown,
-		options?: { cause?: unknown }
-	) {
-		super(message, options);
-		this.name = "StarkfiError";
-	}
-
-	toJSON() {
-		return {
-			error: true,
-			code: this.code,
-			message: this.message,
-			...(this.details ? { details: this.details } : {}),
-		};
-	}
-}
-```
-
-The `toJSON()` method ensures errors are consistently serialized in MCP responses and `--json` CLI output.
-
-## Error Codes
-
-StarkFi defines 36 typed error codes organized by domain:
-
-### Authentication & Session
-
-| Code                      | When                                                                 | Resolution                                                                                                   |
-| ------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `AUTH_REQUIRED`           | No active session                                                    | Run `starkfi auth login`                                                                                     |
-| `AUTH_FAILED`             | Login or verify failed                                               | Check email/OTP and retry                                                                                    |
-| `SESSION_EXPIRED`         | JWT token expired, or revoked by `auth logout`                       | Re-authenticate with `auth login`                                                                            |
-| `AUTH_SERVER_UNAVAILABLE` | The auth server is unreachable or did not answer as starkfi-server   | [Run your own auth server](/docs/authentication#self-hosting-the-auth-server), set `STARKFI_API_URL`, log in again |
-
-### Wallet
-
-| Code                   | When                              | Resolution                      |
-| ---------------------- | --------------------------------- | ------------------------------- |
-| `WALLET_NOT_DEPLOYED`  | Account contract not deployed     | Run `starkfi deploy`            |
-| `WALLET_NOT_FOUND`     | No wallet associated with session | Re-authenticate                 |
-| `INSUFFICIENT_BALANCE` | Not enough tokens for operation   | Check balance and reduce amount |
-
-### Transactions
-
-| Code                | When                                | Resolution                     |
-| ------------------- | ----------------------------------- | ------------------------------ |
-| `TX_FAILED`         | Transaction execution reverted      | Check parameters and try again |
-| `TX_NOT_FOUND`      | Invalid or unknown transaction hash | Verify the hash is correct     |
-| `SIMULATION_FAILED` | Dry-run preflight check failed      | Review transaction parameters  |
-
-### Trading
-
-| Code                | When                                | Resolution                             |
-| ------------------- | ----------------------------------- | -------------------------------------- |
-| `SWAP_FAILED`       | Swap execution error                | Check token pair and liquidity         |
-| `NO_ROUTE_FOUND`    | No swap route available via Fibrous | Try a different pair or smaller amount |
-| `SLIPPAGE_EXCEEDED` | Price moved beyond tolerance        | Increase `--slippage` or retry         |
-
-### Staking
-
-| Code                  | When                        | Resolution                                        |
-| --------------------- | --------------------------- | ------------------------------------------------- |
-| `STAKING_FAILED`      | Staking operation error     | Check amount and pool availability                |
-| `VALIDATOR_NOT_FOUND` | Unknown validator name      | Run `starkfi validators` to see available options |
-| `EXIT_NOT_READY`      | Unstake cooldown not passed | Wait for cooldown, check with `stake-status`      |
-
-### Lending
-
-| Code              | When                              | Resolution                                      |
-| ----------------- | --------------------------------- | ----------------------------------------------- |
-| `LENDING_FAILED`  | Lending operation error           | Check balance, allowance, and health factor     |
-| `POOL_NOT_FOUND`  | Invalid pool name or address      | Run `starkfi lend-pools` to see available pools |
-| `MONITOR_FAILED`  | Health monitoring operation error | Check pool/token params and retry               |
-| `REBALANCE_FAILED`| Position rebalance error          | Check balances, health factor, and retry        |
-
-### DCA
-
-| Code              | When                              | Resolution                                      |
-| ----------------- | --------------------------------- | ----------------------------------------------- |
-| `DCA_FAILED`      | DCA order operation error         | Check token pair, amount, and provider status   |
-
-### Confidential
-
-| Code                          | When                              | Resolution                                      |
-| ----------------------------- | --------------------------------- | ----------------------------------------------- |
-| `CONFIDENTIAL_FAILED`         | Confidential transfer error       | Check balance, credentials, and retry           |
-| `CONFIDENTIAL_NOT_CONFIGURED` | Tongo credentials not set up      | Run `starkfi conf-setup`                        |
-
-### Infrastructure
-
-| Code                   | When                                 | Resolution                                   |
-| ---------------------- | ------------------------------------ | -------------------------------------------- |
-| `PAYMASTER_ERROR`      | Gas abstraction failed               | Check Paymaster credits or gas token balance |
-| `NETWORK_ERROR`        | RPC or API connectivity issue        | Check connection, retry automatically        |
-| `RATE_LIMITED`         | Too many requests to RPC/API         | Wait and retry, or configure a custom RPC    |
-| `BATCH_LIMIT_EXCEEDED` | More than 3 operations in multi-swap | Split into multiple transactions             |
-| `SDK_NOT_INITIALIZED`  | Starkzap SDK not initialized         | Ensure authentication is complete            |
-| `SDK_INCOMPATIBLE`     | SDK version or mode mismatch         | Check SDK configuration and update           |
-| `PROVIDER_UNAVAILABLE` | DEX provider is unavailable          | Try a different provider or retry later      |
-| `ALL_PROVIDERS_FAILED` | All DEX providers failed             | Check network status and retry               |
-
-### Validation
-
-| Code                 | When                               | Resolution                                          |
-| -------------------- | ---------------------------------- | --------------------------------------------------- |
-| `INVALID_CONFIG`     | Bad configuration value            | Check `starkfi config list`                         |
-| `INVALID_ADDRESS`    | Malformed Starknet address         | Ensure address starts with `0x` and is valid        |
-| `INVALID_AMOUNT`     | Non-positive or non-numeric amount | Use a positive number (e.g., `0.1`, `100`)          |
-| `INVALID_ALLOCATION` | Invalid target allocation          | Ensure percentages sum to 100 with valid symbols    |
-
-### General
-
-| Code      | When                         | Resolution                          |
-| --------- | ---------------------------- | ----------------------------------- |
-| `UNKNOWN` | Unexpected error (catch-all) | Check the error message for details |
-
-## Starknet Error Parsing
-
-Raw Starknet JSON-RPC errors often contain hex-encoded Cairo short strings (e.g., `0x753235365f737562204f766572666c6f77` → `u256_sub Overflow`) that are unreadable. The `parseStarknetError()` utility automatically:
-
-1. **Decodes** hex-encoded short strings from `execution_error` payloads
-2. **Matches** known Cairo error patterns against a map of 15 common errors
-3. **Returns** a user-friendly message, or passes through the original if no match is found
-4. **Strips** `ENTRYPOINT_FAILED` noise from error chains
-
-### Error Map (15 patterns)
-
-| Cairo Error | User-Friendly Message |
-|---|---|
-| `u256_sub Overflow` | Insufficient balance — you don't have enough tokens (including gas fees) |
-| `u256_add Overflow` | Amount overflow — the value is too large |
-| `ERC20: transfer amount exceeds balance` | Insufficient token balance for this transfer |
-| `ERC20: burn amount exceeds balance` | Insufficient token balance to burn |
-| `ERC20: insufficient allowance` | Token approval required — not enough allowance for this operation |
-| `argent/multicall-failed` | One or more calls in the transaction failed |
-| `argent/invalid-signature` | Invalid signature — try re-authenticating with: starkfi auth login |
-| `argent/invalid-timestamp` | Transaction expired — please retry |
-| `is_valid_signature` | Signature validation failed — try re-authenticating |
-| `assert_not_zero` | Operation failed — a required value was zero |
-| `Contract not found` | Contract not found — the target contract does not exist on this network |
-| `UNAUTHORIZED` | Unauthorized — session may have expired, try: starkfi auth login |
-| `nonce` | Transaction nonce error — please retry |
-| `dusty-collateral-balance` | Collateral amount is below the pool's minimum (dust limit). Please increase the amount. |
-| `dusty-debt-balance` | Borrow amount is below the pool's minimum (dust limit). Please increase the amount. |
-
-### Integration
-
-- **CLI**: `formatError()` in `lib/format.ts` calls `parseStarknetError()` before displaying
-- **MCP**: `withErrorHandling()` in `mcp/tools/error-handling.ts` calls `parseStarknetError()` before returning JSON
-
-This ensures both human users and AI agents receive the same readable error messages.
-
-## Retry Logic
-
-Network requests use automatic retry with exponential backoff via `withRetry()`:
-
-| Setting         | Value                   |
-| --------------- | ----------------------- |
-| Max retries     | 2 (3 total attempts)    |
-| Base delay      | 500ms                   |
-| Backoff formula | `baseDelay × 2^attempt` |
-| Retry sequence  | 500ms → 1000ms          |
-
-Only retryable error codes (specified per call via `retryOnCodes`) trigger retries. Domain errors like `INSUFFICIENT_BALANCE` or `NO_ROUTE_FOUND` fail immediately — there's no point retrying when the input is invalid.
-
-## Fetch Timeout
-
-All HTTP requests use `fetchWithTimeout()` which wraps the native `fetch()` with an `AbortController` that auto-cancels after **15 seconds** by default. This prevents hanging requests from blocking the CLI or MCP server.
-
-## Error Handling Patterns
-
-### CLI Commands
-
-Most CLI commands use the `withAuthenticatedWallet` runner from `lib/command-runner.ts`, which centralizes session auth, SDK initialization, deployment checks, spinner lifecycle, and error handling:
-
-```typescript
-.action(async (amount, token, opts) => {
-	await withAuthenticatedWallet("Processing...", async (ctx) => {
-		// ctx provides: wallet, session, sdk, chainId, network, spinner
-		const tokenObj = resolveToken(token, ctx.chainId);
-		// ... business logic
-		ctx.spinner.succeed("Done");
-	}, { ensureDeployed: true, onError: "Operation failed" });
-});
-```
-
-The runner automatically catches errors, stops the spinner, calls `formatError()`, and exits with code 1. Errors inside the callback should be thrown as `StarkfiError` — the runner handles the rest.
-
-For commands that don't need a wallet (e.g., `tx-status`, `deploy`), the traditional pattern is used:
-
-```typescript
-try {
-	// ... operation
-	spinner.succeed("Done");
-} catch (error) {
-	spinner.fail("Operation failed");
-	console.error(formatError(error));
-	process.exit(1);
-}
-```
-
-### MCP Handlers
-
-MCP handlers return errors as structured JSON, allowing AI clients to parse and understand the failure:
+With `--json`, a command prints exactly one JSON document to standard output, also when it fails. Progress goes to standard error. MCP tools return the same document and set `isError`.
 
 ```json
 {
-	"error": true,
-	"code": "INSUFFICIENT_BALANCE",
-	"message": "Not enough ETH — have 0.01, need 0.1"
+  "success": false,
+  "code": "INSUFFICIENT_BALANCE",
+  "error": "Not enough USDC: 99999999 USDC needed, 88606.055557 USDC available.",
+  "details": {
+    "token": "USDC",
+    "needed": "99999999",
+    "available": "88606.055557"
+  }
 }
 ```
 
-### Simulation Before Execution
+| Field | Meaning |
+| --- | --- |
+| `code` | What went wrong. Decide on this field |
+| `error` | A sentence for people. Its wording can change |
+| `details` | Figures that belong to the error. Many errors have none, and the fields differ |
 
-Transaction commands support `--simulate` (CLI) or simulation parameters (MCP) to catch errors before they cost gas. Always simulate first when the outcome is uncertain.
+Without `--json`, the sentence goes to standard error.
 
----
+### A simulation that fails is not an error document
 
-## See Also
+`--simulate` answers the question whether a transaction would go through. "No" is an answer too. The document then has `"status": "simulated"`, `"success": false` and a `revertReason`, but no `code`. The exit code is 5. For MCP, `isError` is not set.
 
-- **[Security Architecture](/docs/architecture/security)** — Transaction security model and error masking
-- **[Architecture Overview](/docs/architecture)** — System design and design patterns
+If a spending limit would stop the transaction, `blockedBy` says so. `success` stays `true` and the exit code 0, so check this field as well.
+
+## Exit codes
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 1 | Failed for another reason; see `code` |
+| 2 | Wrong arguments or settings. The same command cannot succeed |
+| 3 | No wallet connected, or it is locked |
+| 4 | An external service is unreachable |
+| 5 | The transaction cannot be done now, would fail, was refused, or reverted |
+| 6 | Blocked by your spending limits |
+| 7 | Sent, but not confirmed yet |
+| 130, 143 | Interrupted by Ctrl+C, or by a termination signal |
+
+Two commands use exit codes for their answer. `starkfi tx-status` exits with 5 for a reverted transaction and with 7 for a pending one. `starkfi lend-monitor` exits with 1 when a loan needs attention.
+
+## Did funds move?
+
+| Situation | Funds |
+| --- | --- |
+| `TX_PENDING` (exit code 7) | Unknown. The transaction was sent and may still go through |
+| `TX_REVERTED` | Nothing but the network fee was spent |
+| Every other error | The requested transaction did not happen |
+
+The first transaction of a new account also deploys its contract. StarkFi simulates both together first, so a transaction that would fail deploys nothing.
+
+After `TX_PENDING`, never repeat the command right away. Look up the hash in `details.txHash`:
+
+```bash
+starkfi tx-status 0x056b...
+```
+
+Without a clear answer to the submission there is no hash. Check your balances and the account in a block explorer instead. A transaction sent through a paymaster can go through for 10 minutes; after that it is safe to try again.
+
+## Codes, and what to do
+
+### A person has to act
+
+Repeating does not help. An agent should tell the user and stop.
+
+| Code | Exit | Meaning and fix |
+| --- | --- | --- |
+| `AUTH_REQUIRED` | 3 | No wallet is connected. Use `starkfi auth create` or `starkfi auth import`, or name an account with `--address` for reads |
+| `SESSION_EXPIRED` | 3 | The session on the auth server ended. Log in again |
+| `AUTH_FAILED` | 3 | The auth server refused the request, or a key does not control the account |
+| `KEYSTORE_LOCKED` | 3 | The password is missing or wrong. Without a terminal, set `STARKFI_KEYSTORE_PASSWORD` |
+| `CONFIDENTIAL_NOT_CONFIGURED` | 3 | Run `starkfi conf-setup` in a terminal |
+| `WALLET_NOT_FOUND` | 1 | No keystore for this account on this machine, or it holds another key |
+| `WALLET_NOT_DEPLOYED` | 5 | StarkFi cannot deploy this account with its first transaction: it is a Braavos account, or its address belongs to another key. Without a paymaster, it also means that the deployment was sent and is not confirmed yet. `error` says what to do |
+| `LIMIT_EXCEEDED` | 6 | The user's own limit. Do not split the amount to get around it |
+| `APPROVAL_REQUIRED` | 6 | The user has to approve in person, and did not or could not |
+
+### Correct the input
+
+| Code | Exit | Meaning |
+| --- | --- | --- |
+| `INVALID_INPUT` | 2 | An argument or option is missing, misspelled or out of range |
+| `INVALID_AMOUNT` | 2 | Not a positive decimal number, too many decimals, or outside what the protocol takes |
+| `INVALID_ADDRESS` | 2 | Not a valid address, or one where tokens would be lost |
+| `TOKEN_NOT_FOUND` | 2 | StarkFi does not list this token. `starkfi tokens` shows all |
+| `INVALID_ALLOCATION` | 2 | The target shares of a rebalance do not add up |
+| `BATCH_LIMIT_EXCEEDED` | 2 | Too many operations in one batch |
+| `INVALID_CONFIG` | 2 | A setting, an environment variable or a file of StarkFi is not valid |
+| `VALIDATOR_NOT_FOUND`, `POOL_NOT_FOUND` | 2 | No match, or several. `details.matches` lists several |
+| `TX_NOT_FOUND` | 1 | The network does not know the hash. If it is new, try again in a few seconds |
+
+### Change the request
+
+The request is valid, but it cannot be done as it is.
+
+| Code | Exit | Meaning |
+| --- | --- | --- |
+| `INSUFFICIENT_BALANCE` | 5 | Not enough of the token, or of the token that pays the fee |
+| `SIMULATION_FAILED` | 5 | The transaction would fail, so it was not sent. Or the node could not simulate it |
+| `PRICE_IMPACT_TOO_HIGH` | 5 | The swap would lose too much of its value. Use a smaller amount or another provider |
+| `NO_ROUTE_FOUND` | 5 | The provider you named has no route. Leave out `--provider` |
+| `EXIT_NOT_READY` | 5 | A waiting period is not over. `details` has the time |
+| `STAKING_FAILED`, `LENDING_FAILED`, `TROVES_FAILED`, `DCA_FAILED`, `CONFIDENTIAL_FAILED` | 5 | The protocol does not allow this now; the message gives the reason |
+| `REBALANCE_FAILED` | 5 | Nothing to rebalance, or it cannot be done with the tokens in the wallet |
+| `MONITOR_FAILED` | 2 | No loan matches the filter |
+| `TX_REVERTED` | 5 | Included in a block without effect. Find out why before you try again |
+| `TX_FAILED` | 5 | The transaction could not be built or submitted |
+
+### Stop
+
+| Code | Exit | Meaning |
+| --- | --- | --- |
+| `UNSAFE_TRANSACTION` | 5 | The calls would do more than requested, or came back from a protocol API or the paymaster changed, or funds would go into a lending pool that Vesu has not verified. Nothing was signed. Do not try to get around it. Another provider may work; [report it](https://github.com/ahmetenesdur/starkfi/issues) if it persists |
+
+### Try again later
+
+StarkFi has already repeated reads where that makes sense. Wait before you repeat the command.
+
+| Code | Exit | Meaning |
+| --- | --- | --- |
+| `NETWORK_ERROR` | 4 | No RPC endpoint answered. Set your own with `starkfi config set-rpc <url>` if it happens often |
+| `PROVIDER_UNAVAILABLE` | 4 | A protocol API is down or refused the request; read the message |
+| `ALL_PROVIDERS_FAILED` | 4 | No provider had a usable answer |
+| `PRICE_UNAVAILABLE` | 4 | A USD price is missing or out of date, and the operation needs it |
+| `AUTH_SERVER_UNAVAILABLE` | 4 | The auth server of the session does not answer |
+
+`UNKNOWN` (exit code 1) is an error StarkFi did not expect. Set `STARKFI_DEBUG=1` to see its cause on standard error, and please [report it](https://github.com/ahmetenesdur/starkfi/issues). Remove addresses and keys that you do not want to publish.
+
+## In a script
+
+```bash
+starkfi trade 10 STRK USDC --json > result.json
+case $? in
+  0) jq -r .txHash result.json ;;
+  4) echo "Try again later" ;;
+  7) echo "Do not repeat: $(jq -r .error result.json)" ;;
+  *) jq -r '"\(.code): \(.error)"' result.json ;;
+esac
+```
+
+## Messages from contracts
+
+Contracts report errors as encoded numbers, wrapped once for each contract on the way. StarkFi unwraps them and explains the common ones in a sentence. For others it quotes the contract: `The contract refused: …`.
+
+## See also
+
+- [Scripting with the CLI](/docs/cli)
+- [Results of MCP tools](/docs/mcp#results)

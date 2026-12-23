@@ -1,4 +1,16 @@
 {
 	"title": "Integrations",
-	"pages": ["starkzap", "fibrous", "vesu", "troves", "endur", "paymaster", "telegram-bot"]
+	"pages": [
+		"paymaster",
+		"fibrous",
+		"avnu",
+		"ekubo",
+		"staking",
+		"endur",
+		"vesu",
+		"troves",
+		"tongo",
+		"starkzap",
+		"telegram-bot"
+	]
 }

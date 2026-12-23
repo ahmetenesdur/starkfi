@@ -1,0 +1,48 @@
+---
+title: Ekubo
+description: Swaps on Ekubo's own pools, and recurring buys that sell continuously
+---
+
+[Ekubo](https://ekubo.org) is an exchange with its own pools. StarkFi uses it for swaps when its offer is the best, or with `--provider ekubo`, and as the second provider for recurring buys.
+
+## Swaps
+
+```bash
+starkfi quote 1 ETH USDC --provider ekubo
+starkfi trade 1 ETH USDC --provider ekubo --simulate
+```
+
+Ekubo's API supplies only the route. The [Starkzap SDK](/docs/integrations/starkzap) builds the calls: it sends the tokens to the router, swaps, collects at least the minimum, and returns any change. StarkFi checks that these four calls go to the token and the router, with your amount and your minimum. No approval is needed. Quotes are after fees.
+
+Ekubo's API finds no route for some pairs with small amounts. A larger amount or another provider can work.
+
+## Recurring buys
+
+```bash
+starkfi dca-create 100 STRK ETH --per-cycle 10 --frequency P1D --provider ekubo --simulate
+```
+
+> **Ekubo takes the full amount when you create the order.** It does not buy in cycles. It sells the amount evenly until the end, and the tokens it buys stay in the order until you collect them.
+
+- To collect the bought tokens, cancel the order with `starkfi dca-cancel`. This works before and after the end, and also returns what is unsold.
+- Ekubo rounds the end up, for long orders by hours or days. The result of `dca-create` shows the real end.
+- Not every pair has a pool for such orders. The preview and the command say so.
+- An order sells to a single pool, which takes its fee from everything you sell. `dca-preview`, `dca-create` and `dca-list` show the fee.
+- An order whose end has passed is listed as `ENDED` while tokens still wait in it.
+
+Anyone can open a pool, with any fee. StarkFi therefore chooses the pool itself. It reads the liquidity of each pool from Ekubo's contract and takes the cheapest one that has at least a tenth of the liquidity of the deepest pool. A pool with less gives a bad price even if its fee is low. If that pool takes more than 1%, StarkFi refuses the order.
+
+Your tokens are in Ekubo's contract while the order runs, so you trust that contract with them.
+
+## Contracts
+
+| Mainnet | Address |
+| --- | --- |
+| Router for swaps | `0x0199741822c2dc722f6f605204f35e56dbc23bceed54818168c4c49e4fb8737e` |
+| Core, which holds the pools | `0x00000005dd3d2f4429af886cd1a3b08289dbcea99a294197e9eb43b0e0325b4b` |
+| Positions, for recurring orders | `0x02e0af29598b407c8716b17f6d2795eca1b471413fa03fb145a5e33722184067` |
+
+## See also
+
+- [Trading commands](/docs/cli/trading) and [recurring buys](/docs/cli/dca)
+- [Ekubo documentation](https://ekubo.org/docs/)

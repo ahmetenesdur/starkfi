@@ -1,4 +1,19 @@
 {
-	"title": "CLI Reference",
-	"pages": ["index", "wallet", "trading", "staking", "lending", "dca", "troves", "lst", "confidential", "batch", "portfolio", "config"]
+	"title": "Command line",
+	"pages": [
+		"index",
+		"wallet",
+		"portfolio",
+		"limits",
+		"trading",
+		"batch",
+		"staking",
+		"lst",
+		"lending",
+		"troves",
+		"dca",
+		"confidential",
+		"config",
+		"reference"
+	]
 }

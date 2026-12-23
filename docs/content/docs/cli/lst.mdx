@@ -1,114 +1,110 @@
 ---
-title: LST Commands
-description: Endur liquid staking — stake, redeem, check positions and stats
+title: Liquid staking
+description: Stake with Endur and keep a token you can trade
 ---
 
-> **Prerequisite:** Requires an active authenticated session. Run `starkfi auth login` first.
+With liquid staking you give your STRK or BTC tokens to [Endur](https://endur.fi), which stakes them. In return you get a liquid staking token (LST), such as xSTRK for STRK. You can hold, sell or use the LST elsewhere while the asset behind it earns rewards.
 
-## Overview
+There are no rewards to claim. Instead, each LST becomes worth more of the asset over time.
 
-LST (Liquid Staking Token) commands let you interact with Endur liquid staking on Starknet. When you stake STRK, you receive xSTRK — a liquid token whose value appreciates over time as staking yield accrues. Unlike delegation staking, **LST yield is embedded in the share price** — there is no separate reward to claim.
-
-## Commands
-
-### `lst-position`
-
-Show your liquid staking position — LST share balance and equivalent staked value.
-
-```bash
-starkfi lst-position
-starkfi lst-position -a WBTC --json
-```
-
-| Flag | Default | Description |
+| | [Staking with a validator](/docs/cli/staking) | Liquid staking |
 | --- | --- | --- |
-| `-a, --asset` | STRK | Underlying asset symbol |
+| You hold | A position in a staking pool | A token |
+| Rewards | You claim them | They raise the value of the token |
+| Getting out | Two transactions, 7 days apart | One transaction and a wait of up to 7 days, or sell the token at once |
+| You also trust | The staking contract | Endur's contracts as well |
 
-### `lst-stats`
-
-Show Endur LST statistics — current APY and total value locked.
+## Compare the assets
 
 ```bash
 starkfi lst-stats
-starkfi lst-stats -a WBTC --json
 ```
 
-| Flag | Default | Description |
-| --- | --- | --- |
-| `-a, --asset` | STRK | Asset to query |
-
-### `lst-stake`
-
-Deposit into Endur liquid staking (e.g. STRK → xSTRK).
-
-```bash
-starkfi lst-stake <amount> [-a <asset>]
+```text
+  Asset    LST    APY     TVL          1 LST is worth    New stakes
+  ───────  ─────  ──────  ───────────  ────────────────  ──────────
+  STRK     xSTRK  6.13%   $7511726.15  1.200377 STRK     open
+  WBTC     xWBTC  10.65%  $1035113.73  1.039741 WBTC     open
+  LBTC     xLBTC  0%      $12370.28    1.023335 LBTC     closed
+  ...
 ```
 
-| Argument/Flag | Required | Default | Description |
-| --- | --- | --- | --- |
-| `amount` | ✅ | — | Amount to stake |
-| `-a, --asset` | ❌ | STRK | Asset to stake |
+APY is Endur's figure for the yearly yield. It changes and is not guaranteed.
 
-**Examples:**
+## Stake
 
 ```bash
+starkfi lst-stake 100 --simulate
 starkfi lst-stake 100
-starkfi lst-stake 0.5 -a WBTC
 ```
 
-### `lst-redeem`
+```text
+✔ Simulation passed; nothing was sent
+  Amount             100 STRK
+  Expected           83.307150533521512089 xSTRK
+  ...
+  Balance changes    -100 STRK
+                     +83.307150533521512089 xSTRK
+  Estimated fee      0.086035257482400597 STRK
+  Estimated fee USD  <$0.01
+```
 
-Redeem a specific amount of LST shares back to the underlying asset.
+You get fewer xSTRK than you gave STRK because each one is worth more than 1 STRK. For another asset, add `--asset WBTC`.
+
+`starkfi lst-position` shows your LSTs and what they are worth:
+
+```text
+  Asset  Shares           Value
+  ─────  ───────────────  ──────────────
+  STRK   33.640071 xSTRK  40.380773 STRK
+```
+
+## Get out
+
+**Redeem** at the full exchange rate, and wait:
 
 ```bash
-starkfi lst-redeem <amount> [-a <asset>]
+starkfi lst-redeem 1 --simulate
 ```
 
-| Argument/Flag | Required | Default | Description |
-| --- | --- | --- | --- |
-| `amount` | ✅ | — | Amount of LST shares to redeem |
-| `-a, --asset` | ❌ | STRK | Underlying asset |
+```text
+✔ Simulation passed; nothing was sent
+  Amount             1 xSTRK
+  Expected           1.200377150815661889 STRK
+  ...
+  Balance changes    -1 xSTRK
+```
 
-**Examples:**
+The amount is in xSTRK, not in STRK. **The xSTRK leaves your wallet at once; the STRK comes later, in another transaction.** `starkfi lst-exit-all` redeems everything.
+
+**Or sell** the token at once. The market price can be lower or higher than the exchange rate, so compare the two first:
 
 ```bash
-starkfi lst-redeem 50
-starkfi lst-redeem 0.25 -a WBTC
+starkfi quote 1 xSTRK STRK
 ```
 
-### `lst-exit-all`
-
-Redeem your entire LST position for a given asset.
+## Wait for the payout
 
 ```bash
-starkfi lst-exit-all [-a <asset>]
+starkfi lst-withdrawals
 ```
 
-| Flag | Default | Description |
-| --- | --- | --- |
-| `-a, --asset` | STRK | Asset to exit completely |
+```text
+  Request  Amount         Requested             Claimable
+  ───────  ─────────────  ────────────────────  ───────────────────────
+  10816    0.006874 STRK  2026-12-18 18:30 UTC  by 2026-12-25 18:30 UTC
+  10809    0.003307 STRK  2026-12-14 19:19 UTC  now
+```
 
-**Examples:**
+Endur normally pays requests out by itself as funds become free. A request then disappears from the list, and the asset is in your wallet. You need not do anything.
+
+Very small requests can be left unpaid. Collect those that are claimable yourself:
 
 ```bash
-starkfi lst-exit-all
-starkfi lst-exit-all -a WBTC
+starkfi lst-claim --simulate
+starkfi lst-claim
 ```
 
-## Yield Model
+A request can be claimed 7 days after you made it, or sooner if Endur has the funds. Before that, StarkFi tells you the date.
 
-> **Important:** Endur LST yield is **embedded in the share price**. Your xSTRK shares increase in value over time — there are no separate rewards to claim. Do **not** use `rewards --claim` for LST positions. Use `lst-redeem` or `lst-exit-all` to realize your yield.
-
-## LST vs Delegation Staking
-
-| Feature | Delegation Staking | LST (Endur) |
-| --- | --- | --- |
-| **Liquidity** | Locked until unstake cooldown | Liquid — trade xSTRK anytime |
-| **Yield** | Claimable rewards | Embedded in share price |
-| **Commands** | `stake`, `unstake`, `rewards` | `lst-stake`, `lst-redeem`, `lst-exit-all` |
-| **Composability** | Limited | xSTRK usable in DeFi (Troves, lending) |
-
----
-
-> **MCP equivalents:** [LST Tools](/docs/mcp/tools-lst) — `get_lst_position`, `get_lst_stats`, `lst_stake`, `lst_redeem`, `lst_exit_all`
+Options: [`lst-stake`](/docs/cli/reference#lst-stake), [`lst-redeem`](/docs/cli/reference#lst-redeem), [`lst-withdrawals`](/docs/cli/reference#lst-withdrawals), [`lst-claim`](/docs/cli/reference#lst-claim). For agents: [liquid staking tools](/docs/mcp/tools-lst).

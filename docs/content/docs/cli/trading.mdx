@@ -1,77 +1,158 @@
 ---
-title: Trading Commands
-description: Token swaps and multi-swap via Fibrous, AVNU, Ekubo, or auto routing
+title: Trading
+description: Quotes, swaps, several swaps at once, and rebalancing a wallet
 ---
 
-> **Prerequisite:** All trading commands require an active authenticated session. Run `starkfi auth login` first.
+A swap sells one token for another through an exchange on Starknet. StarkFi uses three providers: Fibrous and AVNU, which look for the best route across several exchanges, and Ekubo, an exchange of its own.
 
-## trade
+## Get a quote
 
-Swaps one token for another using the best available route via Fibrous (default), AVNU, Ekubo, or `auto` to race all providers.
-
-```bash
-starkfi trade <amount> <fromToken> <toToken> [flags]
-```
-
-**Arguments:**
-
-| Argument    | Description                                    |
-| ----------- | ---------------------------------------------- |
-| `amount`    | Amount to swap (e.g., `0.1`, `100`)            |
-| `fromToken` | Source token symbol (e.g., `ETH`, `USDC`)      |
-| `toToken`   | Destination token symbol (e.g., `STRK`, `DAI`) |
-
-**Flags:**
-
-| Flag                       | Default    | Description                                               |
-| -------------------------- | ---------- | --------------------------------------------------------- |
-| `-p, --provider <name>`    | `fibrous`  | Swap provider: `fibrous`, `avnu`, `ekubo`, or `auto`      |
-| `-s, --slippage <percent>` | `1`        | Maximum slippage tolerance (%)                             |
-| `--simulate`               | `false`    | Estimate fees without executing                            |
-| `--json`                   | `false`    | Output raw JSON                                            |
-
-**Examples:**
+A quote needs no wallet:
 
 ```bash
-starkfi trade 0.5 ETH USDC
-starkfi trade 100 USDC STRK --slippage 0.5
-starkfi trade 0.1 ETH DAI --simulate
-starkfi trade 50 STRK USDC --json
+starkfi quote 1 ETH USDC
 ```
 
-> **Tip:** Use `--simulate` first to preview the route and estimated fees before committing. Simulation fees are always displayed in STRK.
+```text
+  1 ETH to USDC
 
----
+  Provider  Returns           At least          Price impact
+  ────────  ────────────────  ────────────────  ────────────
+  ekubo     1523.731591 USDC  1508.494275 USDC  0.2%
+  avnu      1522.813221 USDC  1507.585088 USDC  0.26%
+  fibrous   1521.555272 USDC  1506.339719 USDC  0.34%
 
-## multi-swap
+  Slippage  1%
+```
 
-Executes up to 3 swap pairs in a single multicall transaction. More gas-efficient than separate trades.
+`Returns` is after the provider's fees, but not after the network fee.
+
+## Swap
 
 ```bash
-starkfi multi-swap "<amount> <from>><to>, <amount> <from>><to>"
+starkfi trade 100 USDC STRK --simulate
+starkfi trade 100 USDC STRK
 ```
 
-**Pair format:** `<amount> <from>><to>` — separate pairs with commas.
+```text
+✔ Simulation passed; nothing was sent
+  Amount in             100 USDC
+  Expected amount out   1813.705204587563708452 STRK
+  Min received          1795.568152541688071367 STRK
+  Price impact percent  0.24
+  Provider              avnu
+  Slippage percent      1
+  Failed providers      Ekubo returned no route for 100 USDC to STRK.
+  ...
+  Balance changes       -100 USDC
+                        +1813.705204587563708452 STRK
+  Estimated fee         0.204139167633523626 STRK
+  Estimated fee USD     $0.01
+```
 
-**Flags:**
+`starkfi trade max USDC ETH` sells everything you have of a token.
 
-| Flag                       | Default    | Description                                               |
-| -------------------------- | ---------- | --------------------------------------------------------- |
-| `-p, --provider <name>`    | `fibrous`  | Swap provider: `fibrous`, `avnu`, `ekubo`, or `auto`      |
-| `-s, --slippage <percent>` | `1`        | Maximum slippage tolerance (%)                             |
-| `--simulate`               | `false`    | Estimate fees without executing                            |
-| `--json`                   | `false`    | Output raw JSON                                            |
+## Choose a provider
 
-**Examples:**
+You do not have to. StarkFi asks all three, simulates each offer, and takes the one that leaves you with most after the network fee. `--provider fibrous`, `avnu` or `ekubo` asks only that one.
+
+**The best quote is not always the best deal.** The same swap of 0.05 ETH, simulated with each provider:
+
+| Provider | Returns | Network fee |
+| --- | --- | --- |
+| Ekubo | 75.427738 USDC | under $0.01 |
+| AVNU | 75.35231 USDC | $0.01 |
+| Fibrous | 75.33812 USDC | $0.15 |
+
+Here the fees differ more than the quotes do. `starkfi quote` cannot take them into account, so its first line is not always what `trade` chooses.
+
+A provider that does not answer, or has no route for the pair, does not stop the swap. The result names it under `Failed providers`.
+
+## Slippage
+
+The price can change between the quote and the swap. Slippage is how far the result may fall short of the quote: 1% unless you set `--slippage`. If the swap would return less than `Min received`, it fails.
+
+A low value makes the swap fail more often. A high value allows a worse price, and traders who watch the network can take advantage of it.
+
+## Price impact
+
+A large trade in a small market moves the price against you. Price impact is the share of the value you lose compared with the market price, provider fees included. A small negative number means the swap returns slightly more than the market price. StarkFi compares with what the token costs on Starknet and elsewhere, and takes the price that makes the trade look worse. If the two differ, the message names both: the loss may then not be real, so compare the amounts yourself.
+
+StarkFi adds a note from 3% and refuses the swap from 15%:
 
 ```bash
-starkfi multi-swap "100 USDC>ETH, 50 USDC>STRK"
-starkfi multi-swap "0.1 ETH>USDC, 0.05 ETH>STRK" --slippage 0.5
-starkfi multi-swap "100 USDC>ETH, 50 STRK>ETH" --simulate
+starkfi trade 20000 USDC LORDS --simulate
 ```
 
-> **Note:** Minimum 2, maximum 3 swap pairs per transaction.
+```text
+✖ Swapping 20000 USDC to LORDS would lose 38.65% of its value; the limit is 15%. Use a smaller amount. To accept the loss, the user can run the command in a terminal with a higher --max-price-impact.
+```
 
----
+Slippage does not protect you here: it is measured from the quote, and the quote is already bad. Use a smaller amount, or split the trade over time with [recurring buys](/docs/cli/dca).
 
-> **MCP equivalent:** [Trade Tools](/docs/mcp/tools-trade) — `get_swap_quote`, `swap_tokens`, `get_multi_swap_quote`, `multi_swap`, `batch_execute`
+When a USD price is missing, StarkFi cannot calculate the impact, and it refuses the swap. Compare the amounts yourself. To swap anyway, add `--max-price-impact 100`.
+
+## Several swaps at once
+
+`multi-swap` makes 2 or 3 swaps in one transaction. Either all of them happen or none:
+
+```bash
+starkfi multi-swap "100 USDC>ETH, 50 USDC>STRK" --simulate
+```
+
+```text
+✔ Simulation passed; nothing was sent
+  Swaps              amount in 100 USDC, expected amount out 0.06583985235553957 ETH, min received ...
+                     amount in 50 USDC, expected amount out 913.961080989534136951 STRK, min received ...
+  ...
+  Balance changes    -150 USDC
+                     +0.065858093231037799 ETH
+                     +913.732372488016490279 STRK
+  Estimated fee      0.33825007625821824 STRK
+  Estimated fee USD  $0.02
+```
+
+Keep the quotation marks. Without them the shell reads `>` as a redirection to a file.
+
+To combine a swap with something else, such as staking, use a [batch](/docs/cli/batch).
+
+## Rebalance the wallet
+
+`portfolio-rebalance` swaps your tokens until each has the share you name:
+
+```bash
+starkfi portfolio-rebalance --target "50 ETH, 50 STRK" --simulate
+```
+
+```text
+✔ Simulation passed; nothing was sent
+  Portfolio USD      116822.68
+  Allocation         token ETH, current percent 13.92, target percent 50
+                     token STRK, current percent 29.08, target percent 50
+                     token USDC, current percent 54.87, target percent 0
+                     token USDC.e, current percent 0.59, target percent 0
+                     token strkBTC, current percent 1.55, target percent 0
+  ...
+  Balance changes    -692.100241 USDC.e
+                     -64135.12867 USDC
+                     -0.03836964 strkBTC
+                     +447688.1857368018369814 STRK
+                     +27.480377124510062463 ETH
+  Estimated fee      3.959595742745066986 STRK
+  Estimated fee USD  $0.22
+```
+
+**Tokens you do not name are sold**, as USDC, USDC.e and strkBTC are here. To keep a token, give it a share. The shares have to add up to 100.
+
+- Only tokens in the wallet count. Staked, supplied and deposited funds are not touched.
+- Differences below $1 are left alone.
+- About $1 per possible swap stays in the token that pays your network fees, so the result can miss the target slightly.
+- If a balance or a price cannot be read, nothing is swapped, because every share would be wrong.
+
+## What can go wrong
+
+- **No route:** no provider, or not the one you named, can trade this pair or amount. Leave out `--provider`, or try another amount.
+- **The price moved beyond the slippage tolerance:** run the command again to get a new quote.
+- **Not enough of the token that pays the fee:** `max` leaves a reserve, but an exact amount does not.
+
+Options: [`quote`](/docs/cli/reference#quote), [`trade`](/docs/cli/reference#trade), [`multi-swap`](/docs/cli/reference#multi-swap), [`portfolio-rebalance`](/docs/cli/reference#portfolio-rebalance). For agents: [trade tools](/docs/mcp/tools-trade).

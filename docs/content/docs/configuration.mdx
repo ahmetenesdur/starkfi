@@ -1,106 +1,117 @@
 ---
 title: Configuration
-description: Customize network, RPC endpoint, and gas payment settings
+description: Settings, environment variables, network fees, RPC endpoint and files
 ---
 
-## Overview
+StarkFi works without configuration. `starkfi config list` shows the settings in effect:
 
-StarkFi stores configuration settings locally using [env-paths](https://github.com/sindresorhus/env-paths). All settings persist across terminal restarts and apply to both CLI and MCP server.
-
-```bash
-starkfi config list
+```text
+  Network   mainnet
+  RPC       public endpoints
+  Fee mode  gasless (paid in STRK through the paymaster)
 ```
 
-> For the full list of subcommands and flags, see the [CLI Config Reference](/docs/cli/config).
+Settings apply to the command line and to MCP servers on this machine. Environment variables override them.
 
----
+## Network fees
 
-## Quick Reference
+Every transaction costs a fee. You choose how to pay it:
 
-| What you want to do | Command |
+| Mode | Command | Who pays |
+| --- | --- | --- |
+| Gasless (default) | `starkfi config set-gas-token USDC` | You, in the token you choose; STRK if you choose none |
+| Direct | `starkfi config set-gas-token direct` | You, in STRK |
+| Gasfree | `starkfi config set-gasfree on` | A sponsor |
+
+- **Gasless** uses the [AVNU paymaster](/docs/integrations/paymaster). A paymaster is a service that submits your transaction, pays its fee and takes the amount from your account in another token. An unknown token name makes the command list the accepted ones.
+- **Direct** sends an ordinary transaction without a paymaster. Choose it when the paymaster is down, or when your account does not support it.
+- **Gasfree** needs someone who pays: the operator of your auth server, or the owner of the AVNU key in `AVNU_PAYMASTER_API_KEY` if your wallet is on this machine.
+
+`starkfi config set-gas-token default` goes back to STRK through the paymaster. Estimated fees are always shown in STRK.
+
+Keep some of the token that pays the fees. When you spend `max` of it, StarkFi leaves about $1 in the wallet.
+
+## RPC endpoint
+
+StarkFi reads the chain and sends transactions through a Starknet node, the RPC endpoint. By default it uses public ones, and switches to another when one fails. Use your own if you run into their rate limits or prefer a provider you know:
+
+```bash
+starkfi config set-rpc https://starknet-mainnet.g.alchemy.com/starknet/version/rpc/v0_10/<key>
+```
+
+StarkFi checks that the endpoint answers and serves your network. Your own endpoint is used alone: if it fails, StarkFi does not fall back to a public one. `starkfi config set-rpc default` returns to the public endpoints.
+
+**Use an endpoint you trust.** The simulation that protects you before signing runs there. A dishonest endpoint could show you a harmless result for a harmful transaction. It also sees which accounts you look at.
+
+`starkfi config list` shows only the host, because the rest of the URL often contains an API key. `starkfi config get-rpc` shows it in full.
+
+## Test network
+
+Sepolia is Starknet's test network. Its tokens have no value.
+
+```bash
+starkfi config set-network sepolia
+```
+
+You can get STRK for it from the [Starknet Foundation's faucet](https://faucet.starknet.io). To use Sepolia for one command only:
+
+```bash
+STARKFI_NETWORK=sepolia starkfi validators
+```
+
+Not everything is available there:
+
+- Transfers, staking and Endur liquid staking work. Taking stake back needs a wait of 5 minutes instead of 7 days.
+- Troves runs on mainnet only.
+- Vesu lists no pools or positions, so you have to name a pool by its address.
+- The swap providers offered no route when this page was written.
+
+On Sepolia several tokens share the same symbol. StarkFi then asks for the address, which `starkfi tokens` lists.
+
+Changing the network removes a custom RPC endpoint, and a gas token that the new network does not accept. `starkfi auth create --network sepolia` changes it too, because the new wallet becomes the active one.
+
+## Environment variables
+
+| Variable | Purpose |
 | --- | --- |
-| See all settings | `starkfi config list` |
-| Switch to testnet | `starkfi config set-network sepolia` |
-| Use a custom RPC | `starkfi config set-rpc <url>` |
-| Pay gas in USDC | `starkfi config set-gas-token USDC` |
-| Let the developer pay gas | `starkfi config set-gasfree on` |
-| Reset everything | `starkfi config reset` |
+| `STARKFI_NETWORK` | `mainnet` or `sepolia` |
+| `STARKFI_RPC_URL` | RPC endpoint; it has to serve the active network |
+| `STARKFI_KEYSTORE_PASSWORD` | Unlocks the wallet and the Tongo key where nobody can type the password |
+| `STARKFI_PRIVATE_KEY` | Use this key instead of a stored wallet |
+| `STARKFI_ACCOUNT_ADDRESS` | Account of `STARKFI_PRIVATE_KEY`; default: the key's own account of the default type |
+| `STARKFI_MAX_TX_USD`, `STARKFI_MAX_DAILY_USD` | [Spending limits](/docs/cli/limits) per transaction and per 24 hours |
+| `STARKFI_APPROVAL_ABOVE_USD` | Ask you above this value |
+| `STARKFI_ALLOWED_RECIPIENTS` | Accounts that may receive funds, separated by commas |
+| `STARKFI_MCP_READ_ONLY` | `true` (or `1`, `yes`, `on`) leaves out every MCP tool that sends transactions or changes settings |
+| `STARKFI_MCP_TOOLSETS` | Groups of MCP tools to register, separated by commas |
+| `STARKFI_API_URL` | Auth server that `auth login` and `auth verify` use. There is no default |
+| `STARKFI_TONGO_KEY` | Key for [confidential transfers](/docs/cli/confidential), instead of the stored one |
+| `AVNU_PAYMASTER_API_KEY` | Pays the fees in gasfree mode for wallets on this machine |
+| `STARKFI_DEBUG` | `1` prints diagnostics to stderr |
 
----
+Other programs that run as you can read these variables, and MCP clients usually store them in a plain text file.
 
-## Network
+## Files
 
-Switch between Starknet mainnet and Sepolia testnet:
+StarkFi keeps settings and data in two directories:
 
-```bash
-starkfi config set-network mainnet    # Production (default)
-starkfi config set-network sepolia    # Testnet
-```
+| System | Settings | Data |
+| --- | --- | --- |
+| macOS | `~/Library/Preferences/starkfi-nodejs` | `~/Library/Application Support/starkfi-nodejs` |
+| Linux | `~/.config/starkfi-nodejs` | `~/.local/share/starkfi-nodejs` |
+| Windows | `%APPDATA%\starkfi-nodejs\Config` | `%LOCALAPPDATA%\starkfi-nodejs\Data` |
 
-Network switching is **instant** — no re-login required. StarkFi resolves the network at runtime using a priority chain: `config.network` (user override) → `session.network` (login default).
+On Linux, `XDG_CONFIG_HOME` and `XDG_DATA_HOME` change them.
 
----
+| File | Contents |
+| --- | --- |
+| Settings: `config.json` | What `starkfi config` stores |
+| Data: `keystores/` | One encrypted key per wallet. **Back this up.** |
+| Data: `confidential.json` | Your encrypted Tongo key. **Back this up.** |
+| Data: `session.json` | Which wallet is active. For an auth server it also holds the session token, which can sign. |
+| Data: `limits.json` | What `starkfi limits` stores |
+| Data: `spending-<date>.jsonl` | Spending of the last 24 hours, for the daily limit |
 
-## Gas Abstraction
+Only you can read the files (mode `0600`). On Windows the permissions of the directory apply instead.
 
-By default, you pay gas in **STRK**. StarkFi supports two alternative gas modes via the AVNU Paymaster — both let you transact without holding STRK.
-
-### Gasfree Mode — Developer Pays Everything
-
-The developer sponsors all gas fees. Users transact for free.
-
-```bash
-starkfi config set-gasfree on     # Enable
-starkfi config set-gasfree off    # Disable
-```
-
-Best for onboarding new users, demos, and testing environments.
-
-### Gasless Mode — User Pays in Any Token
-
-Users pay gas in an ERC-20 token they already hold — no STRK needed:
-
-```bash
-starkfi config set-gas-token USDC     # Pay gas in USDC
-starkfi config set-gas-token ETH      # Pay gas in ETH
-starkfi config set-gas-token reset    # Revert to default (STRK)
-```
-
-### Supported Gas Tokens
-
-| Token    | Description       |
-| -------- | ----------------- |
-| **STRK** | Default gas token |
-| **ETH**  | Ether             |
-| **USDC** | USD Coin          |
-| **USDT** | Tether            |
-| **DAI**  | Dai Stablecoin    |
-
-> **Important:** Gasfree and Gasless modes are mutually exclusive. Enabling one clears the other. Use `starkfi config list` to verify your current mode.
-
-For the technical details of how gas abstraction works, see [AVNU Paymaster](/docs/integrations/paymaster).
-
----
-
-## Environment Variables
-
-These environment variables override configuration for advanced use cases:
-
-| Variable                 | Purpose                                                              | Default          |
-| ------------------------ | -------------------------------------------------------------------- | ---------------- |
-| `STARKFI_API_URL`        | Auth server for `auth login` / `auth verify`; later commands use the server recorded in the session. The hosted default is offline: [self-host](/docs/authentication#self-hosting-the-auth-server) | `https://starkfi-production.up.railway.app` |
-| `AVNU_PAYMASTER_API_KEY` | API key for AVNU Paymaster (optional, for authenticated access) | —                |
-
----
-
-## MCP Server Configuration
-
-When using the MCP server with AI agents, the same settings are available through the `config_action` tool. See [Auth & Config Tools](/docs/mcp/tools-auth) for the full API reference.
-
----
-
-## See Also
-
-- **[CLI Config Reference](/docs/cli/config)** — Full subcommand reference with all flags
-- **[AVNU Paymaster](/docs/integrations/paymaster)** — Technical details of gas abstraction
-- **[Auth & Config Tools](/docs/mcp/tools-auth)** — MCP tool equivalent for AI agents
+`starkfi config reset` restores the settings in `config.json`. It does not touch limits or wallets.

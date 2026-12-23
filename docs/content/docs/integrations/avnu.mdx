@@ -1,0 +1,57 @@
+---
+title: AVNU
+description: Swaps, recurring buys, USD prices and the paymaster
+---
+
+[AVNU](https://app.avnu.fi) is an aggregator for swaps on Starknet. StarkFi uses four of its services:
+
+- **Swaps**, when its offer is the best, or with `--provider avnu`
+- **Recurring buys**, by default
+- **USD prices**, for spending limits, price impact and the portfolio
+- **The paymaster**, which has [its own page](/docs/integrations/paymaster)
+
+## Swaps
+
+```bash
+starkfi quote 100 USDC STRK --provider avnu
+starkfi trade 100 USDC STRK --provider avnu --simulate
+```
+
+AVNU's API delivers the call. StarkFi checks the contract, the function, both tokens, the amount, the minimum output and the receiver. It refuses a call that pays a fee to a third party. The approval is StarkFi's own, for exactly the amount you sell. Quotes are after AVNU's fees.
+
+## Recurring buys
+
+```bash
+starkfi dca-preview 10 USDC ETH
+starkfi dca-create 100 USDC ETH --per-cycle 10 --frequency P1D --simulate
+```
+
+AVNU buys once per cycle. Your tokens stay in your wallet until then. Creating the order approves the total amount, and AVNU takes one part for each purchase. Keep the balance until the order ends. Cancelling removes the approval.
+
+AVNU's API delivers the calls that create an order. They approve the total for a new contract and deploy that contract. StarkFi checks that it has the code of AVNU's order contract, belongs to your account, and holds exactly your tokens, amounts and interval. If AVNU changes that code, StarkFi refuses new orders until it knows the new one. StarkFi builds the calls that cancel an order itself. It first checks on Starknet that the order's contract has that code and belongs to your account.
+
+Limits:
+
+- one purchase per hour at most, and at least one every 30 days
+- 2 to 1000 cycles
+- the total has to be a multiple of the amount per cycle
+- prices are those at the time of each purchase, and no minimum output is set in advance
+
+[Ekubo](/docs/integrations/ekubo#recurring-buys) works differently: it takes the full amount at once.
+
+## Prices
+
+A wrong price can let a transaction pass a spending limit, or hide a bad swap. A missing price blocks a transaction if you have set a limit that needs it. A swap without a price is refused unless you add `--max-price-impact 100`.
+
+## Contracts and APIs
+
+| | |
+| --- | --- |
+| Exchange, mainnet | `0x04270219d365d6b017231b52e92b3fb5d7c8378b05e9abc97724537a80e93b0f` |
+| Exchange, Sepolia | `0x02c56e8b00dbe2a71e57472685378fc8988bba947e9a99b26a00fade2b4fe7c2` |
+| Prices, mainnet | `https://starknet.impulse.avnu.fi` |
+
+## See also
+
+- [Trading commands](/docs/cli/trading) and [recurring buys](/docs/cli/dca)
+- [AVNU documentation](https://docs.avnu.fi)

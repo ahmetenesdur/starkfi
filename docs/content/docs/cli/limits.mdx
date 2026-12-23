@@ -1,0 +1,143 @@
+---
+title: Spending limits
+description: Cap what a transaction or a day may spend, ask for your approval, and restrict recipients
+---
+
+Limits apply to every transaction StarkFi sends from this machine, whether you type the command or an agent does. None are set at first. They guard against mistakes and against an agent that was talked into something. They are [not a wall](#what-limits-do-not-protect-against) for a program that can do everything you can.
+
+```bash
+starkfi limits set --per-tx 50 --daily 200 --approval-above 20
+```
+
+```text
+  Spending limits
+  Per transaction       $50.00
+  Per 24 hours          $200.00 ($0.00 used)
+  Your approval needed  above $20.00
+  Allowed recipients    any
+```
+
+| Limit | Effect |
+| --- | --- |
+| `--per-tx` | Refuses a transaction that spends more |
+| `--daily` | Refuses a transaction when the last 24 hours together would exceed this |
+| `--approval-above` | Asks you before a transaction that spends more |
+| `--allow-recipient` | Refuses to send to anyone who is not listed |
+
+The limits are in US dollars. `starkfi limits show` shows them, and how much of the daily limit is used.
+
+## What happens at a limit
+
+Nothing is sent, and the command exits with code 6:
+
+```text
+✖ Blocked by your spending limits. This transaction spends $55.09; your limit per transaction is $50.00. Nothing was sent.
+```
+
+With `--simulate` you see it in advance:
+
+```text
+  Blocked by  It needs your approval in person.
+```
+
+## Approval
+
+Above the approval threshold, StarkFi shows the transaction in the terminal and waits for your `y`. For an MCP client it sends the question to the client, which shows it to you; the answer does not pass through the model. It counts for exactly the transaction you were shown, for 10 minutes.
+
+When there is nobody to ask, as in a script or in a client without such a dialog, the transaction is refused:
+
+```text
+✖ This transaction spends $27.58, above the $20.00 you allow without your approval. It was not approved, and nothing was sent.
+```
+
+`--approval-above 0` asks for every transaction that spends something.
+
+## Allowed recipients
+
+```bash
+starkfi limits set --allow-recipient 0x04a3...
+```
+
+From then on funds can only go to this account and to your own. Repeat the command to add more. For [confidential transfers](/docs/cli/confidential), list the recipient's Tongo address. `--remove-recipient` takes an address off the list.
+
+The list covers payments to other accounts. Protocols such as Vesu or a swap provider are not on it.
+
+## What counts as spending
+
+Everything you give up counts at its market value: what you send, sell, stake, supply, add as collateral or repay. If a token costs more elsewhere than on Starknet, the higher price counts. A recurring buy counts with its full amount when you create it.
+
+These do not count: taking your own funds back, claiming rewards, the amount you borrow, and network fees.
+
+If the price of a token is unknown, a transaction that spends it is refused as long as a limit in dollars is set.
+
+The daily total starts when you set a daily limit; earlier transactions are not in it. A transaction that fails is taken off again. One that is still pending counts.
+
+## Change limits
+
+Anyone can make limits stricter. To loosen them you have to confirm in a terminal, so an agent that runs plain commands cannot do it:
+
+```bash
+starkfi limits set --per-tx 100
+```
+
+```text
+✖ The limits were not changed. Loosening them needs your confirmation in a terminal.
+```
+
+`none` removes one limit, as in `--daily none`. `starkfi limits clear` removes all of them. No MCP tool can change limits.
+
+## Limits for one agent
+
+Environment variables set limits for a single MCP client or script:
+
+```json
+{
+  "mcpServers": {
+    "starkfi": {
+      "command": "npx",
+      "args": ["-y", "starkfi@latest", "mcp-start", "--toolsets", "wallet,trade"],
+      "env": {
+        "STARKFI_KEYSTORE_PASSWORD": "<your keystore password>",
+        "STARKFI_MAX_TX_USD": "10",
+        "STARKFI_MAX_DAILY_USD": "30",
+        "STARKFI_APPROVAL_ABOVE_USD": "5"
+      }
+    }
+  }
+}
+```
+
+If a limit is set in both places, the stricter value applies. Of two recipient lists, only the addresses on both are allowed.
+
+Variables only bind the program that is started with them. If the agent can also run shell commands, set the limits with `starkfi limits` instead.
+
+## Examples
+
+**For yourself**, against a typing mistake: a cap you would not normally reach, and a question before large amounts.
+
+```bash
+starkfi limits set --per-tx 1000 --approval-above 200
+```
+
+**For an agent that trades alone:** small amounts, a daily cap, and no transfers to strangers. The only allowed recipient is an account of yours.
+
+```bash
+starkfi limits set --per-tx 20 --daily 60 --allow-recipient 0x04a3...
+```
+
+**For an agent that only prepares transactions:** ask every time.
+
+```bash
+starkfi limits set --approval-above 0
+```
+
+## What limits do not protect against
+
+- **A program that can edit your files.** Limits are stored in a file on your machine. An agent with free access to your shell can change or delete it, answer an approval question by posing as an MCP client, or use your key without StarkFi.
+- **Bad decisions within the limits.** An agent can lose the daily amount every day.
+- **Losses that are not spending.** A loan can be [liquidated](/docs/cli/lending), and a token can lose its value.
+- **The operator of an auth server**, who can sign with your wallet without StarkFi.
+
+Give an agent a separate wallet that holds only what you can afford to lose. That limit holds even if all others fail. [Security](/docs/architecture/security) describes the whole model.
+
+Options: [`limits set`](/docs/cli/reference#limits-set).

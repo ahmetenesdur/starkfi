@@ -1,91 +1,64 @@
 ---
-title: DCA Tools
-description: 4 tools for Dollar-Cost Averaging — preview, create, list, and cancel recurring buy orders
+title: Recurring buy tools
+description: Recurring buys through AVNU and Ekubo.
 ---
 
-> **Prerequisite:** All DCA tools require an active authenticated session. Call `get_auth_status` first to verify.
+{/* Generated from the source code by `pnpm docs:generate`. Do not edit. */}
 
-## Recommended Flow
-
-```
-1. dca_preview   →  Preview single cycle output
-2. dca_create    →  Create recurring order
-3. dca_list      →  Monitor active orders
-4. dca_cancel    →  Cancel when done
-```
-
----
+Start the server with `--toolsets dca` to register only this group.
 
 ## dca_preview
 
-Preview a single DCA cycle by estimating the swap output for one execution. Always call this **before** `dca_create` so the user can review the expected output per cycle.
+Preview a recurring buy. Reads only.
 
-| Param        | Type   | Required | Description                                |
-| ------------ | ------ | -------- | ------------------------------------------ |
-| `sell_token` | string | Yes      | Token to sell (e.g. `USDC`, `ETH`)          |
-| `buy_token`  | string | Yes      | Token to buy (e.g. `STRK`, `ETH`)           |
-| `amount`     | string | Yes      | Amount to sell per cycle (e.g. `10`, `100`)  |
-| `provider`   | string | No       | DCA provider: `avnu` (default) or `ekubo`   |
+Quote one cycle of a recurring buy (DCA) at the current price: expected output and price impact, and for ekubo the fee of the pool, which the impact includes. Use it before dca_create. Needs no wallet.
 
-This is a **read-only** tool — safe to call without user confirmation.
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sell_amount_per_cycle` | string | yes | Amount to sell per cycle, such as '10'. |
+| `sell_token` | string | yes | Token to sell, such as 'STRK'. |
+| `buy_token` | string | yes | Token to buy, such as 'USDC'. |
+| `provider` | string |  | Default: avnu. One of: `avnu`, `ekubo`. |
 
 ## dca_create
 
-Create a recurring DCA order that automatically swaps a fixed amount at regular intervals.
+Create a recurring buy. Sends a transaction, or simulates it with `simulate: true`.
 
-| Param              | Type    | Required | Description                                               |
-| ------------------ | ------- | -------- | --------------------------------------------------------- |
-| `sell_token`       | string  | Yes      | Token to sell (e.g. `USDC`, `ETH`)                         |
-| `buy_token`        | string  | Yes      | Token to buy (e.g. `STRK`, `ETH`)                          |
-| `amount`           | string  | Yes      | Total amount to sell across all cycles                      |
-| `amount_per_cycle` | string  | Yes      | Amount sold per cycle (e.g. `10`)                           |
-| `frequency`        | string  | No       | ISO 8601 duration (default: `P1D`). E.g. `PT12H`, `P1W`    |
-| `provider`         | string  | No       | DCA provider: `avnu` (default) or `ekubo`                   |
-| `simulate`         | boolean | No       | Set `true` to estimate fees without sending a transaction   |
+Create a recurring buy (DCA): sell a fixed amount of one token for another at regular intervals. avnu buys once per cycle, 2 to 1000 times, every hour (PT1H) to every 30 days (P30D); the tokens stay in the wallet until each purchase and must be kept there. ekubo takes the total now and sells it evenly over cycles x frequency; bought tokens stay in the order until dca_cancel collects them, and only some pairs have a pool for it. Call dca_preview first. An order whose cycles lose 15% of their value or more is refused with PRICE_IMPACT_TOO_HIGH, and one without a known price with PRICE_UNAVAILABLE; only the user can create such an order, in a terminal.
 
-> **Important:** Always preview with `dca_preview` first and confirm the expected output per cycle with the user before calling this tool.
-
-### Frequency Examples
-
-| Duration | Meaning         |
-| -------- | --------------- |
-| `PT12H`  | Every 12 hours  |
-| `P1D`    | Daily (default) |
-| `P1W`    | Weekly          |
-| `P1M`    | Monthly         |
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sell_amount` | string | yes | Total to sell, a multiple of amount_per_cycle, such as '100'. |
+| `sell_token` | string | yes | Token to sell, such as 'STRK'. |
+| `buy_token` | string | yes | Token to buy, such as 'USDC'. |
+| `amount_per_cycle` | string | yes | Amount to sell per cycle, such as '10'. |
+| `frequency` | string |  | Time between cycles as an ISO 8601 duration: 'PT1H' (hourly), 'P1D' (daily, the default), 'P1W' (weekly). Months and years are not accepted. |
+| `provider` | string |  | Default: avnu. One of: `avnu`, `ekubo`. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |
 
 ## dca_list
 
-List the user's DCA orders with optional filtering by status and provider. Each order in the response includes both `id` (UUID) and `orderAddress` (on-chain contract address) — use either to cancel.
+List recurring buys. Reads only.
 
-| Param      | Type   | Required | Description                                         |
-| ---------- | ------ | -------- | --------------------------------------------------- |
-| `status`   | string | No       | Filter by status: `ACTIVE`, `CLOSED`, or `INDEXING` |
-| `provider` | string | No       | Filter by provider: `avnu` or `ekubo`               |
-| `page`     | number | No       | Page number for pagination (default: `0`)           |
+List the recurring buys (DCA orders) of the connected wallet, or of any other account. Status ENDED means an Ekubo order is over and the tokens under 'returnable' wait to be collected with dca_cancel. Orders of providers listed under 'unavailable' could not be read; do not conclude there are none.
 
-This is a **read-only** tool — safe to call without user confirmation.
-
----
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `status` | string |  | Default: all orders. One of: `ACTIVE`, `CLOSED`, `INDEXING`. |
+| `provider` | string |  | Default: both. One of: `avnu`, `ekubo`. |
+| `page` | number |  | Page, starting at 0. |
+| `size` | number |  | Orders per page and provider, 1 to 25. Default: 20. |
+| `address` | string |  | Another account to read (0x...). Default: the connected wallet. |
 
 ## dca_cancel
 
-Cancel an active DCA order. Use the order UUID or on-chain contract address from `dca_list`. At least one identifier is required.
+Cancel a recurring buy. Sends a transaction, or simulates it with `simulate: true`.
 
-| Param           | Type    | Required | Description                                                                |
-| --------------- | ------- | -------- | -------------------------------------------------------------------------- |
-| `order_id`      | string  | No*      | DCA order UUID (the `id` field from `dca_list`)                            |
-| `order_address` | string  | No*      | DCA order on-chain contract address (the `orderAddress` field from `dca_list`) |
-| `provider`      | string  | No       | DCA provider: `avnu` or `ekubo`                                            |
+Cancel an open recurring buy (DCA order) of the connected wallet. At AVNU the unsold tokens are still in the wallet. At Ekubo this pays out the bought and the unsold tokens, and it is also how the proceeds of an ENDED order are collected.
 
-\*At least one of `order_id` or `order_address` is required.
-
-> **Important:** This is a **transactional** tool. Always confirm with the user before cancelling an order.
-
----
-
-> **CLI equivalent:** [DCA Commands](/docs/cli/dca)
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `order_id` | string |  | 'id' or 'nftId' from dca_list. |
+| `order_address` | string |  | AVNU only: 'orderAddress' from dca_list, instead of order_id. |
+| `provider` | string |  | Default: told by the ID. One of: `avnu`, `ekubo`. |
+| `simulate` | boolean |  | true: show the outcome and the fee without sending anything. |

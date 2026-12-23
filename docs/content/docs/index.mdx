@@ -1,93 +1,62 @@
 ---
 title: Introduction
-description: StarkFi — Starknet DeFi from your terminal and AI agents
+description: StarkFi is a command line tool and an MCP server for DeFi on Starknet
 ---
 
-## What is StarkFi?
+StarkFi trades, stakes, lends and sends tokens on [Starknet](https://www.starknet.io). You use it in a terminal. AI agents use the same operations through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP).
 
-**StarkFi** is a Starknet DeFi toolkit that lets you swap, stake, lend, DCA, batch, deposit into yield vaults, liquid stake, transfer confidentially, and manage your portfolio — all from the **terminal** or through **AI agents** via the MCP server.
-
-No browser needed. No wallet extension. Just authenticate with your email and start interacting with DeFi protocols directly.
-
-## Get Started
-
-> **The hosted auth server is offline.** Sign-in and transactions go through a StarkFi auth server. The hosted default (`https://starkfi-production.up.railway.app`) currently answers `404 Application not found`, so [run your own](/docs/authentication#self-hosting-the-auth-server) and point the CLI at it first.
-
-No install needed — just run with `npx`:
+Reading needs no wallet:
 
 ```bash
-# Point the CLI at your auth server
-export STARKFI_API_URL=http://localhost:3001
-
-# Authenticate
-npx starkfi@latest auth login you@email.com
-npx starkfi@latest auth verify you@email.com 123456   # check your email for the code
-
-# You're ready
-npx starkfi@latest balance
-npx starkfi@latest trade 0.1 ETH USDC
-npx starkfi@latest portfolio
+npx starkfi@latest quote 100 USDC STRK
 ```
 
-Or install globally with `npm i -g starkfi@latest` for a shorter command.
+```text
+  100 USDC to STRK
 
-## What You Can Do
+  Provider  Returns           At least          Price impact
+  ────────  ────────────────  ────────────────  ────────────
+  avnu      1833.985456 STRK  1815.645602 STRK  -0.2%
+  fibrous   1832.542929 STRK  1814.2175 STRK    -0.12%
 
-| Feature             | What It Does                                                 | How                           |
-| ------------------- | ------------------------------------------------------------ | ----------------------------- |
-| **Token Swaps**     | Multi-provider routing via Fibrous, AVNU, Ekubo, or auto     | `trade`, `multi-swap`         |
-| **Staking**         | Delegate STRK, WBTC, tBTC, SolvBTC, LBTC to validators       | `stake`, `unstake`, `rewards` |
-| **Lending**         | Supply, borrow, repay, monitor, auto-rebalance on Vesu V2     | `lend-supply`, `lend-borrow`, `lend-monitor`, `lend-auto` |
-| **DCA**             | Recurring buy orders via AVNU and Ekubo                        | `dca-create`, `dca-list`, `dca-cancel` |
-| **Troves Vaults**   | Deposit/withdraw into DeFi yield vault strategies             | `troves-list`, `troves-deposit`, `troves-withdraw` |
-| **LST Staking**     | Liquid staking via Endur (e.g. STRK → xSTRK)                 | `lst-stake`, `lst-redeem`, `lst-exit-all` |
-| **Confidential**    | Privacy-preserving transfers via Tongo Cash (ZK proofs)       | `conf-fund`, `conf-transfer`, `conf-withdraw` |
-| **Batch**           | Combine multiple operations into a single atomic transaction | `batch`                       |
-| **Portfolio**       | Full DeFi dashboard with USD valuations + rebalancing         | `portfolio`, `portfolio-rebalance` |
-| **Gas Abstraction** | Pay gas in USDC, USDT, DAI, ETH — or let the developer pay   | `config`                      |
+  Slippage  1%
+  No quote  Ekubo returned no route for 100 USDC to STRK.
+```
 
-## Four Ways to Use StarkFi
+## What you can do
 
-### CLI — For Developers and Power Users
+| Task | Protocols | Guide |
+| --- | --- | --- |
+| Swap tokens, rebalance a wallet | Fibrous, AVNU, Ekubo | [Trading](/docs/cli/trading) |
+| Stake STRK or BTC tokens with a validator | Starknet staking | [Staking](/docs/cli/staking) |
+| Stake and keep a token you can trade | Endur | [Liquid staking](/docs/cli/lst) |
+| Earn interest, or borrow against collateral | Vesu | [Lending](/docs/cli/lending) |
+| Deposit into yield vaults | Troves | [Vaults](/docs/cli/troves) |
+| Buy a token at regular intervals | AVNU, Ekubo | [Recurring buys](/docs/cli/dca) |
+| Send without revealing the amount | Tongo | [Confidential transfers](/docs/cli/confidential) |
+| Put several operations into one transaction | All of these except Tongo | [Batch](/docs/cli/batch) |
+| See everything an account holds and owes | All of these | [Portfolio](/docs/cli/portfolio) |
 
-50 commands across 14 groups for every DeFi operation. Supports `--simulate` for dry-runs and `--json` for machine-readable output.
+## How a transaction runs
 
-→ [CLI Reference](/docs/cli)
+Every command and every tool that sends a transaction takes the same path:
 
-### MCP Server — For AI Agents
+1. StarkFi compares the transaction with [your limits](/docs/cli/limits). If you set an approval threshold, it asks you.
+2. It simulates the transaction on a Starknet node.
+3. It refuses to sign when the simulation fails, or when more would leave your wallet than the command says.
+4. It signs, sends and waits until the transaction is confirmed. A transaction that Starknet reverts is reported as an error.
 
-51 typed tools that integrate with Claude, Cursor, Antigravity, and any MCP-compatible client. AI agents can swap tokens, manage DCA orders, monitor lending positions, deposit into yield vaults, liquid stake, transfer confidentially, rebalance portfolios, and execute batch operations.
+`--simulate` stops after the simulation and shows the outcome and the fee.
 
-→ [MCP Server](/docs/mcp)
+## Know the risks
 
-### Agent Skills — For Automated Workflows
+StarkFi moves real funds. It is young software, and no third party has audited it. Try commands with `--simulate` and small amounts first.
 
-12 pre-packaged multi-step workflows that AI agents can trigger with natural language prompts like _"Stake my STRK with the best validator"_ or _"DCA 100 USDC into ETH daily"_.
+The checks catch mistakes. They do not judge whether a trade, a loan or a protocol is a good idea, and they do not protect you from bugs in the protocols themselves. [Security](/docs/architecture/security) describes what StarkFi trusts.
 
-→ [Agent Skills](/docs/skills)
+## Where to start
 
-### Telegram Bot — For Chat-Based DeFi
-
-Interact with Starknet DeFi through natural language in Telegram. Bring your own AI model (OpenAI, Claude, or Gemini) — no shared keys, no centralized billing.
-
-→ [Telegram Bot](/docs/integrations/telegram-bot)
-
-## Built With
-
-StarkFi connects to Starknet through these integrations:
-
-- **[Starkzap](/docs/integrations/starkzap)** — Core SDK for wallets, tokens, staking, and transaction building
-- **[Fibrous](/docs/integrations/fibrous)** — DEX aggregation for optimal swap routing
-- **[Vesu](/docs/integrations/vesu)** — V2 lending pools for supply, borrow, and repay
-- **AVNU & Ekubo** — Swap execution and recurring DCA buy orders
-- **Tongo Cash** — Privacy-preserving ZK confidential transfers
-- **[AVNU Paymaster](/docs/integrations/paymaster)** — Gas abstraction for gasless and gasfree transactions
-
-## Next Steps
-
-New to StarkFi? Follow this path:
-
-1. **[Get Started](/docs/installation)** — Run StarkFi with npx or install globally
-2. **[Authenticate](/docs/authentication)** — Connect your Starknet wallet
-3. **[Quick Start](/docs/quick-start)** — Your first swap in under 2 minutes
-4. **[Configuration](/docs/configuration)** — Customize network, RPC, and gas settings
+1. [Install StarkFi](/docs/installation).
+2. [Set up a wallet](/docs/authentication).
+3. [Make a first swap](/docs/quick-start).
+4. To let an AI agent work with it, [set limits](/docs/cli/limits) and [connect an MCP client](/docs/mcp/setup). Agents that run shell commands can use the [skills](/docs/skills).

@@ -1,53 +1,56 @@
 ---
-title: Troves Protocol
-description: DeFi yield vault strategies — how StarkFi integrates with Troves
+title: Troves
+description: Yield vaults, and how StarkFi checks the calls of the Troves API
 ---
 
-## Overview
+[Troves](https://www.troves.fi) runs vaults: you deposit tokens, and the vault follows a strategy with them, such as lending, borrowing to increase a position, or providing liquidity to an exchange. StarkFi can list the strategies, deposit and withdraw. Troves is on mainnet only.
 
-[Troves](https://troves.fi) is a DeFi yield vault protocol on Starknet that provides curated vault strategies. Strategies range from single-asset vaults (e.g. STRK Evergreen) to LP strategies (e.g. Ekubo STRK/USDC concentrated liquidity) and leveraged positions.
-
-StarkFi integrates with Troves via the **Starkzap v3 SDK**, using native `TxBuilder.trovesDeposit()` and `trovesWithdraw()` methods for atomic vault operations.
-
-## How StarkFi Uses Troves
-
-| Operation | Starkzap API | StarkFi CLI | MCP Tool |
-| --- | --- | --- | --- |
-| List strategies | `sdk.troves.listStrategies()` | `troves-list` | `list_troves_strategies` |
-| Check position | `sdk.troves.getPosition()` | `troves-position` | `get_troves_position` |
-| Deposit | `TxBuilder.trovesDeposit()` | `troves-deposit` | `troves_deposit` |
-| Withdraw | `TxBuilder.trovesWithdraw()` | `troves-withdraw` | `troves_withdraw` |
-
-## Strategy Properties
-
-Each strategy exposes the following properties:
-
-| Property | Description |
-| --- | --- |
-| `id` | Unique strategy identifier (e.g. `evergreen_strk`) |
-| `name` | Human-readable strategy name |
-| `apy` | Current annual percentage yield |
-| `tvlUsd` | Total value locked in USD |
-| `depositTokens` | Accepted deposit tokens |
-| `riskFactor` | Risk rating (1.0 = low, 5.0 = high) |
-| `isAudited` | Whether the strategy has been audited |
-| `status` | `Active`, `Paused`, or `Deprecated` |
-
-## Batch Support
-
-Troves operations integrate with the batch engine. You can combine vault operations with swaps, staking, and lending in a single atomic transaction:
-
-```typescript
-const tx = await wallet.tx()
-  .swap(usdcToStrk)
-  .trovesDeposit({ strategyId: "evergreen_strk", amount })
-  .send({ feeMode });
+```bash
+starkfi troves-list
+starkfi troves-deposit 100 evergreen_strk --simulate
+starkfi troves-position
 ```
 
----
+## Risks
 
-## See Also
+- **You can lose part of a deposit.** Strategies that borrow can be liquidated. Strategies that provide liquidity can be worth less than the tokens you put in, because the pool sells what rises in price (impermanent loss).
+- **The APY is a figure from Troves for now.** It is no promise.
+- **The risk factor is Troves' own rating.** StarkFi only shows it. Higher means riskier.
 
-- **[Troves CLI Commands](/docs/cli/troves)** — Full CLI reference
-- **[Troves MCP Tools](/docs/mcp/tools-troves)** — AI agent tool reference
-- **[Starkzap SDK](/docs/integrations/starkzap)** — Core SDK documentation
+Read the description of a strategy at Troves before you deposit.
+
+## Trusted for
+
+- **The vaults and their managers** hold and move your deposit.
+- **The Troves API** supplies the strategies with their figures, and the calls for deposits and withdrawals. What a position is worth comes from the vault on chain.
+
+## What is checked
+
+The simulation shows what leaves your wallet, but not who gets the shares. StarkFi therefore checks every call of the API and refuses the transaction with `UNSAFE_TRANSACTION` if it does not know it.
+
+- **The vault has to be the one StarkFi knows.** StarkFi contains the vault address of every strategy Troves had when that version was released. If the API names another one, StarkFi refuses deposits and withdrawals, and `troves-position` lists the strategy as `unavailable`. The result of a deposit or withdrawal shows the address as `vault`.
+- A deposit may contain approvals to the vault, up to your amount, and exactly one deposit with your account as the receiver.
+- A withdrawal has to be one call to the vault that returns your shares and pays your account, with the shares the amount is worth. One percent more or less is accepted, because the rate can move between the two calculations. A withdrawal of more, or of clearly less than you asked for, is refused.
+
+The simulation then has to show the result: for strategies with one token at least 99.9 % of the shares the vault announces for the deposit, and for withdrawals that pay at once at least 99 % of the tokens. Vaults for two tokens announce no shares, so nothing is compared there.
+
+A strategy that is newer than your version of StarkFi has no known vault. `troves-list` shows it with deposits closed, and a deposit fails with `TROVES_FAILED` until you update StarkFi. You can withdraw from it, but the vault address then comes from the API alone.
+
+## Limits
+
+- **Some withdrawals pay later.** The vault then creates a request, and Troves pays it out, typically within 1 to 2 hours according to Troves. The result says so.
+- Strategies that Troves has closed or paused take no deposits. Withdrawals from them still work.
+- Strategies with two tokens take both in the vault's current ratio. The rest stays in your wallet.
+- For some strategies the API delivers no calls. The error passes on the reason.
+- `troves-position` lists vaults it cannot read as `unavailable`. That does not mean that you have nothing there. A strategy that Troves leaves out of its list also appears there when you hold shares of its vault.
+- In a batch, you cannot withdraw from a strategy that an earlier operation of the same batch changes. Several deposits into one strategy work.
+
+## API
+
+`https://app.troves.fi/api`
+
+## See also
+
+- [Vault commands](/docs/cli/troves)
+- [Vault tools](/docs/mcp/tools-troves)
+- [Troves documentation](https://docs.troves.fi/p), with [how withdrawals work](https://docs.troves.fi/p/concepts/understanding-withdrawals-and-settlement)

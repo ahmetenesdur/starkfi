@@ -1,214 +1,138 @@
 ---
-title: Security Architecture
-description: How StarkFi protects your keys, transactions, and data across CLI, MCP, and Telegram Bot
+title: Security
+description: What protects your funds in StarkFi, what does not, and whom you trust
 ---
 
-## Overview
+StarkFi moves real funds. It is young software, and nobody outside the project has audited it. Try things with `--simulate` and small amounts first.
 
-StarkFi follows a **zero-trust** security architecture — private keys never leave their secure environment, all transactions require simulation before execution, and every data layer enforces strict isolation.
+This page explains how it works and where the protection ends. [SECURITY.md](https://github.com/ahmetenesdur/starkfi/blob/main/SECURITY.md) is the policy: supported versions, scope, and how to report a vulnerability. Please report privately, [through GitHub](https://github.com/ahmetenesdur/starkfi/security/advisories/new).
 
-This page covers the security model across all four entry points: CLI, MCP Server, Agent Skills, and Telegram Bot.
+## Who can sign
 
----
-
-## Key Isolation
-
-### TEE (Trusted Execution Environment)
-
-Private keys are generated and stored inside Privy's Trusted Execution Environment. Neither the CLI, the auth server, nor the MCP server can access raw key material.
-
-```
-CLI / MCP → Auth Server → Privy TEE
-                              ↓
-                    Sign inside TEE
-                              ↓
-                    Return signature only
-```
-
-The **Auth Server** acts as a proxy — it forwards signing requests to the TEE and returns only the resulting signature. The server itself never holds or processes private keys.
-
-Wallets are Privy **app-managed** server wallets: the auth server authenticates to Privy with the app secret, not with a per-user key, so whoever operates the auth server can request signatures for any user's wallet. Users trust the operator of the auth server they log in to.
-
-### Confidential Key Storage
-
-Tongo Cash private keys are stored locally with strict permissions:
-
-| Property        | Value                                          |
-| --------------- | ---------------------------------------------- |
-| **Location**    | `~/.local/share/starkfi/confidential.json`     |
-| **Permissions** | `0o600` (owner read/write only)                |
-| **Network**     | Never transmitted — all ZK proofs are local    |
-
-The key is used only for local ZK proof generation. It is **never sent** to the auth server, MCP server, or any external endpoint.
-
----
-
-## Authentication Security
-
-### JWT Authorization
-
-All authenticated endpoints require a valid JWT token:
-
-| Property         | Value                        |
-| ---------------- | ---------------------------- |
-| **Issued on**    | Successful OTP verification  |
-| **Expiry**       | 7 days                       |
-| **Expiry Buffer**| 5 minutes (prevents mid-request failures) |
-| **Revocation**   | `starkfi auth logout` revokes every token of the account on the auth server (since v0.8.0) |
-| **Storage**      | Local `session.json` via XDG-compliant paths  |
-
-### Rate Limiting
-
-| Endpoint Type     | Limit          |
-| ----------------- | -------------- |
-| Auth endpoints    | 5 req/min/IP   |
-| Signing endpoints | 30 req/min/IP  |
-| Paymaster         | 60 req/min/IP, 30 req/min/user, 50 sponsored executions/day/user |
-
-### Session Lifecycle
-
-```
-Login → OTP → Verify → JWT issued → Session saved locally
-                                          ↓
-          Logout: revoked on the auth server + local file deleted
-          Expiry: local file cleared, user prompted to log in again
-```
-
-Sessions persist across terminal restarts. Expired sessions are automatically detected and cleared — users are prompted to re-authenticate.
-
-`starkfi auth logout` asks the auth server that issued the session to revoke it, then deletes the local session file. Revocation increments a per-account session epoch stored in Privy, so it invalidates **every** token issued to the account so far, on every device. If the server cannot be reached, the local file is still deleted and `logout` warns that the token remains valid on the server until its expiry date; logging in again later and running `logout` while the server is reachable revokes it. This needs StarkFi v0.8.0 or later and an auth server built from v0.8.0 or later; v0.7.2 and earlier only delete the local file, leaving the token valid on the server until it expires.
-
----
-
-## Transaction Security
-
-### Mandatory Simulation
-
-Every transactional operation passes through `sendWithPreflight()`, which executes a dry-run simulation before submitting to the network:
-
-```
-User request → Build transaction → Simulate (dry-run)
-                                        ↓
-                              Simulation passes? → Execute on-chain
-                              Simulation fails?  → Return error (no gas spent)
-```
-
-This catches reverts, insufficient balances, and invalid parameters **before** spending gas.
-
-### Quote-First Policy
-
-All DeFi operations follow a **quote → confirm → execute** pattern:
-
-| Step | CLI | MCP |
+| | Wallet on this machine | Wallet on an auth server |
 | --- | --- | --- |
-| 1. Quote/Preview | `trade 0.1 ETH USDC --simulate` | `get_swap_quote` |
-| 2. User confirms | User reviews output | Agent asks user |
-| 3. Execute | `trade 0.1 ETH USDC` | `swap_tokens` |
+| Key | In an encrypted keystore on your disk | At [Privy](https://privy.io) |
+| Who can sign | Whoever has the keystore and its password | Whoever has your session token, and the server's operator |
+| If a secret leaks | Move the funds to a new account | Log out to revoke the token; if the server's secrets leak, move the funds |
 
-This applies to swaps, staking, lending, DCA, and batch operations. AI agents are instructed via system prompts to **never skip the quote step**.
+### Wallets on this machine
 
----
+`starkfi auth create` generates a key and encrypts it with your password (scrypt, AES-128-CTR). The file format is the one starkli uses. StarkFi decrypts the key in memory when it signs for the first time, never for reads. No MCP tool takes or returns it.
 
-## MCP Security Model
+- **Nobody can restore a lost keystore or password.** Back up both.
+- The encryption protects a stolen file. It does not protect a machine that someone else controls: a program there can read the password while you type it.
+- `starkfi auth import` never takes a key as an argument, because other processes and your shell history could see it.
+- `starkfi auth export` shows the key only after a confirmation in a terminal.
 
-### Tool Sandboxing
+`STARKFI_PRIVATE_KEY` replaces the keystore, without encryption. Environment variables are visible to other processes of your user account.
 
-The MCP server enforces security through multiple mechanisms:
+### Wallets on an auth server
 
-| Mechanism | How It Works |
+**The operator of an auth server has custody of its users' funds.** The server asks Privy for signatures with its own app secret. No key of yours is involved, and the server cannot tell you what is being signed, because it receives only a hash. Log in only to a server run by you, or by someone you trust with the funds.
+
+A session token signs without another email code until it expires, 7 days after login. `starkfi auth logout` revokes all tokens of your account. If the server cannot be reached, only the file on your machine is deleted, and the command says so. [Auth server](/docs/architecture/auth-server) has the details.
+
+### Files
+
+| File | Contents |
 | --- | --- |
-| **Zod Schema Validation** | Every tool input is validated against a strict Zod schema before execution |
-| **Tool Hints** | Each tool is annotated with `readOnlyHint` or `destructiveHint` to guide AI behavior |
-| **Error Boundary** | `withErrorHandling()` wraps every handler — errors are caught, sanitized, and returned as structured JSON |
-| **Session Requirement** | All wallet operations verify `get_auth_status` before proceeding |
+| `keystores/<address>.json` in the data directory | A wallet's key, encrypted |
+| `session.json` in the data directory | Which wallet is active. For an auth server, also the session token, unencrypted |
+| `confidential.json` in the data directory | The Tongo key for confidential transfers, encrypted |
+| `spending-<date>.jsonl` in the data directory | What counts towards the daily limit |
+| `limits.json` in the data directory | Spending limits |
+| `config.json` in the configuration directory | Settings |
 
-### Tool Hint Classification
-
-| Hint | Tools | Behavior |
+| System | Data directory | Configuration directory |
 | --- | --- | --- |
-| `readOnlyHint: true` | `get_balance`, `get_swap_quote`, `list_validators`, `dca_list`, `confidential_balance` | Safe to call without user confirmation |
-| `destructiveHint: true` | `swap_tokens`, `send_tokens`, `stake_tokens`, `confidential_ragequit` | **Always** require explicit user confirmation |
+| macOS | `~/Library/Application Support/starkfi-nodejs` | `~/Library/Preferences/starkfi-nodejs` |
+| Linux | `~/.local/share/starkfi-nodejs` | `~/.config/starkfi-nodejs` |
+| Windows | `%LOCALAPPDATA%\starkfi-nodejs\Data` | `%APPDATA%\starkfi-nodejs\Config` |
 
----
+Only your user account can read these files (mode `0600`). On Windows this mode has no effect, and the permissions of the directory apply.
 
-## Telegram Bot Security
+Version 0.8.0 and earlier stored the Tongo key unencrypted. StarkFi refuses to use such a file until `starkfi conf-setup` has encrypted it.
 
-### API Key Encryption
+## Before a signature
 
-User-provided AI API keys are encrypted at rest using AES-256-GCM:
+Every transaction is simulated by an RPC node before it is signed. StarkFi reads the transfers and approvals from the simulation and compares them with what the command is meant to do.
 
-| Property          | Value                          |
-| ----------------- | ------------------------------ |
-| **Algorithm**     | AES-256-GCM                    |
-| **IV**            | 12-byte random per encryption  |
-| **Auth Tag**      | 16-byte GCM authentication tag |
-| **Key Derivation**| Direct hex decode of `BOT_ENCRYPTION_SECRET` (64-char hex = 32 bytes) |
-| **Storage**       | SQLite database (WAL mode)     |
+It refuses to sign when the simulation shows that:
 
-Messages containing API keys are **automatically deleted** from the Telegram chat after processing.
+- the transaction would fail
+- more of a token would leave your wallet than the command says, or a token it does not name
+- less would arrive than the promised minimum, such as the least output of a swap
+- a contract would be allowed to take more of a token than the command spends
+- an NFT would leave your wallet, or somebody would be allowed to take it, without the command being about it
 
-### Per-User MCP Isolation
+It also refuses every call to your own account, because that is how an account gets another owner or other code.
 
-Each Telegram user gets a **dedicated MCP child process** with an isolated environment:
+The calls that were simulated are the ones that are signed.
 
+These checks matter because several protocols deliver ready-made calls through their API. The simulation shows tokens and amounts, but not whether the contract that gets an approval is the right one. For swaps, deposits at Troves and recurring buys at AVNU, StarkFi therefore also checks contract, function, amounts and receiver, as the [integration pages](/docs/integrations/avnu) describe. All other calls it builds itself.
+
+### What the check does not catch
+
+- **A dishonest RPC endpoint.** It runs the simulation, and it also tells StarkFi some of the contracts that get your tokens, such as those of staking and lending pools. An endpoint that lies about both can send a deposit to a contract of its own.
+- **The vault of a Troves strategy newer than your StarkFi version.** StarkFi refuses deposits into it, but for a withdrawal the vault address comes from Troves' API.
+- **Tokens that do not emit the standard Transfer and Approval events.**
+- **Other changes in a contract,** such as a permission that a protocol keeps itself.
+- **What happens later.** A loan can be liquidated, a vault can be exploited, a token can lose its value.
+- **A mistyped recipient.** Transfers are final. StarkFi only notes when no account is deployed at an address, and refuses the addresses of tokens it knows.
+- **The paymaster's fee.** It is added after the simulation. StarkFi accepts at most ten times the fee the network estimates, and never more than about 20 dollars. See [Paymaster](/docs/integrations/paymaster#what-is-checked).
+
+Two more protections are not about the calls but about where they lead:
+
+- **Bad prices.** StarkFi compares swaps and recurring buys with market prices. It refuses one that loses 15 % of its value or more, or whose loss it cannot tell because a price is missing. You can allow more with `--max-price-impact`; an MCP tool cannot.
+- **Unverified lending pools.** Anyone can create a pool on Vesu and choose where it gets its prices. New funds only go into pools that Vesu has verified. You can always withdraw and repay.
+
+## Whom you trust
+
+| Party | For what | If it is wrong or dishonest |
+| --- | --- | --- |
+| RPC endpoint | All balances, simulations and confirmations, and the addresses of staking and lending pools | You see false figures, the check loses its value, and a deposit can go to a wrong contract. It also learns your address |
+| AVNU price API | USD values for limits, price impact and the portfolio | A wrong price can let a transaction pass a limit. A missing price blocks it |
+| Protocol APIs | Quotes, rates, lists of pools and vaults, ready-made calls | You may choose badly. Calls are checked as described above |
+| The protocols' contracts | Your funds, once they are deposited | You can lose what you deposited |
+| Paymaster | Forwarding transactions, and its fee | It can refuse or delay transactions, call one failed and still execute it within 10 minutes, or charge up to ten times the estimated fee. It cannot change them |
+| npm package | All of StarkFi, with its dependencies | It could take everything. `starkfi@latest` always runs the newest release; name a version to decide yourself |
+
+You can replace the first one: `starkfi config set-rpc <url>` uses your own endpoint, and only that one.
+
+## Spending limits
+
+```bash
+starkfi limits set --per-tx 50 --daily 200 --approval-above 20
 ```
-User A → McpProcessPool → Child Process A (isolated XDG home)
-User B → McpProcessPool → Child Process B (isolated XDG home)
-```
 
-| Property | Value |
-| --- | --- |
-| **Transport** | stdio (stdin/stdout) |
-| **Isolation** | Separate `XDG_DATA_HOME` per user |
-| **Cleanup** | 5-minute idle timeout → auto-kill |
-| **Cross-contamination** | Impossible — no shared state between users |
+Limits hold for every transaction on this machine, from the CLI and from agents. The person at a terminal can loosen them, after a confirmation. MCP tools cannot change them.
 
-### Rate Limiting
+Know what they do not do:
 
-The bot enforces per-user rate limiting using a token bucket algorithm:
+- They cannot stop a program that can edit your files, because they are stored in one.
+- StarkFi recognizes a person by the terminal, or trusts the MCP client to ask one. An agent that can type into an interactive terminal, or that starts the MCP server itself, can answer the question too.
+- Network fees and the deployment of an account do not count.
+- Only transactions sent while a daily limit is set are recorded for it.
+- `--allow-recipient` covers transfers to other accounts. It does not restrict which protocols are used.
 
-| Setting        | Value          |
-| -------------- | -------------- |
-| Max tokens     | 5              |
-| Refill rate    | 1 token/second |
-| Burst capacity | 5 messages     |
+## Agents
 
----
+A model acts on text, and an attacker can write such text: a web page, a message, the name of a token. Assume that an agent that can send transactions can be talked into it.
 
-## Error Masking
+- **MCP tools** are narrower than a shell. They cannot reach keys, limits or the RPC setting. They can change the network and how fees are paid. If you have set your own RPC endpoint, they cannot change the network either, because that would remove it.
+- **Annotations** mark tools that send transactions as destructive. They are hints. Whether you are asked depends on the client.
+- **Approval above a threshold** is enforced by StarkFi. It counts for the transaction you were shown and for no other. That a person answers is up to the client.
+- **An agent with a shell** can do what your user account can do. It can read `STARKFI_KEYSTORE_PASSWORD` from its environment and edit `limits.json`. For such an agent, only the balance of the wallet is a limit.
+- StarkFi shortens names from the Vesu and Troves APIs and removes invisible characters. That makes hidden instructions harder, not impossible.
 
-Sensitive information is filtered from error messages before they reach users or AI agents:
+[Limit what an agent can do](/docs/mcp#limit-what-an-agent-can-do) lists the measures.
 
-| Data Type | How It's Masked |
-| --- | --- |
-| **Private keys** | Never included in error payloads |
-| **JWT tokens** | Stripped from error context |
-| **Internal paths** | Replaced with generic messages |
-| **Cairo hex errors** | Decoded to user-friendly messages via `parseStarknetError()` |
+## Privacy
 
-Both CLI (`formatError()`) and MCP (`withErrorHandling()`) use the same error sanitization pipeline, ensuring consistent security regardless of the entry point.
+Starknet is public: anyone can see your account's transactions. Your RPC endpoint and the protocol APIs also see your address with your network address. Confidential transfers hide amounts, not who takes part, and an auditor can decrypt them. See [Tongo](/docs/integrations/tongo).
 
----
+## See also
 
-## Security Checklist
-
-| ✅ | Security Property |
-| --- | --- |
-| ✅ | Private keys never leave TEE |
-| ✅ | Tongo keys stored locally with 0o600 permissions |
-| ✅ | All transactions simulated before execution |
-| ✅ | JWT-based auth with 7-day expiry + 5-min buffer |
-| ✅ | API keys encrypted with AES-256-GCM at rest |
-| ✅ | Per-user MCP process isolation in Telegram Bot |
-| ✅ | Rate limiting on auth (5/min), signing (30/min) and paymaster (per IP, per user, daily execution cap) |
-| ✅ | Paymaster proxy forwards only the two methods the CLI uses |
-| ✅ | Sensitive data masked in all error outputs |
-
----
-
-## See Also
-
-- **[Auth Server](/docs/architecture/auth-server)** — Detailed server endpoints, middleware, and setup
-- **[Error Handling](/docs/architecture/error-handling)** — 36 typed error codes and retry logic
-- **[AVNU Paymaster](/docs/integrations/paymaster)** — Gas abstraction security model
-- **[Telegram Bot](/docs/integrations/telegram-bot)** — Bot setup and BYOK model
+- [The path of a transaction](/docs/architecture#the-path-of-a-transaction)
+- [Auth server](/docs/architecture/auth-server)
+- [MCP setup](/docs/mcp/setup), with password handling

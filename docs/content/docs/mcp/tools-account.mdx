@@ -1,0 +1,25 @@
+---
+title: Account tools
+description: Wallet status and settings. Always available.
+---
+
+{/* Generated from the source code by `pnpm docs:generate`. Do not edit. */}
+
+## get_auth_status
+
+Wallet status. Reads only.
+
+Show whether a wallet is connected (authenticated), whether it can sign right now (canSign), its address, the network, how fees are paid, the user's spending limits, and whether the auth server and the swap API are reachable. Call this first.
+
+No inputs.
+
+## config_action
+
+Settings. Changes settings or the account's deployment.
+
+Show or change StarkFi settings: the network and how fees are paid. The RPC endpoint and spending limits can only be changed by the user, with the starkfi command in a terminal; with an RPC endpoint of their own, that goes for the network and the reset, too.
+
+| Input | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | string | yes | list: show the settings. set-network: mainnet or sepolia. set-gas-token: token that pays fees. set-gasfree: let the sponsor pay fees. reset: back to defaults. One of: `list`, `set-network`, `set-gas-token`, `set-gasfree`, `reset`. |
+| `value` | string |  | set-network: 'mainnet' or 'sepolia'. set-gas-token: a symbol such as 'USDC', 'direct' for STRK without a paymaster, or 'default'. set-gasfree: 'on' or 'off'. |

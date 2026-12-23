@@ -1,233 +1,105 @@
 ---
-title: Architecture Overview
-description: System architecture, module design, and key patterns
+title: Architecture
+description: The parts of StarkFi, the path of a transaction, and how it talks to Starknet
 ---
 
-## High-Level Architecture
+StarkFi is one program with two entrances: commands for people and scripts, and an MCP server for AI agents. Both are thin. They read input, call the same services, and present the same result.
 
-StarkFi follows a layered architecture with four entry points that share a common service layer:
+## Modules
 
-<div className="flex flex-col gap-4 my-8 font-sans">
-  {/* Layer 1: Entry Points */}
-  <div className="flex flex-col rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/50 overflow-hidden shadow-sm">
-    <div className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#1a1a1a] px-4 py-2.5 text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-      1. Entry Points (Clients)
-    </div>
-    <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200 dark:divide-zinc-800 bg-white dark:bg-[#111111]">
-      <div className="flex flex-col items-center justify-center p-4 text-center">
-        <span className="font-semibold text-zinc-900 dark:text-zinc-100">CLI</span>
-        <span className="text-[11px] text-zinc-500 mt-1">50 commands</span>
-      </div>
-      <div className="flex flex-col items-center justify-center p-4 text-center">
-        <span className="font-semibold text-zinc-900 dark:text-zinc-100">MCP Server</span>
-        <span className="text-[11px] text-zinc-500 mt-1">51 tools (stdio)</span>
-      </div>
-      <div className="flex flex-col items-center justify-center p-4 text-center">
-        <span className="font-semibold text-zinc-900 dark:text-zinc-100">Agent Skills</span>
-        <span className="text-[11px] text-zinc-500 mt-1">12 workflows</span>
-      </div>
-      <div className="flex flex-col items-center justify-center p-4 text-center">
-        <span className="font-semibold text-zinc-900 dark:text-zinc-100">Telegram Bot</span>
-        <span className="text-[11px] text-zinc-500 mt-1">OpenAI / Claude / Gemini</span>
-      </div>
-    </div>
-  </div>
+| Path | Contents |
+| --- | --- |
+| `src/index.ts` | Entry point: signals, usage errors, exit code |
+| `src/cli/` | The command tree, and what all commands share: `--json`, `--simulate`, output, errors |
+| `src/commands/` | The commands, one directory per group |
+| `src/mcp/` | The MCP server. `registry.ts` registers tools with one contract for results, errors and approval; `tools/` defines them |
+| `src/services/` | Everything that does the work, one directory per protocol or concern |
+| `src/lib/` | Helpers without knowledge of a protocol: errors, amounts, validation, HTTP, private files, prompts |
 
-  <div className="flex justify-center text-zinc-400 dark:text-zinc-600">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 4L12 20M12 20L6 14M12 20L18 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-  </div>
+These services are not about a protocol but used by all of them:
 
-  {/* Layer 2: Service Layer */}
-  <div className="flex flex-col rounded-xl border border-primary/20 bg-primary/5 overflow-hidden shadow-sm">
-    <div className="border-b border-primary/20 bg-primary/10 px-4 py-2.5 text-xs font-semibold text-primary uppercase tracking-wider">
-      2. Core Service Layer
-    </div>
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 p-4">
-      <div className="rounded-lg border border-primary/30 bg-white dark:bg-zinc-950 p-2 text-center text-xs font-medium dark:text-zinc-200 shadow-sm flex items-center justify-center">DEX Swap</div>
-      <div className="rounded-lg border border-primary/30 bg-white dark:bg-zinc-950 p-2 text-center text-xs font-medium dark:text-zinc-200 shadow-sm flex items-center justify-center">Staking</div>
-      <div className="rounded-lg border border-primary/30 bg-white dark:bg-zinc-950 p-2 text-center text-xs font-medium dark:text-zinc-200 shadow-sm flex items-center justify-center">Vesu V2</div>
-      <div className="rounded-lg border border-primary/30 bg-white dark:bg-zinc-950 p-2 text-center text-xs font-medium dark:text-zinc-200 shadow-sm flex items-center justify-center">DCA Orders</div>
-      <div className="rounded-lg border border-primary/30 bg-white dark:bg-zinc-950 p-2 text-center text-xs font-medium dark:text-zinc-200 shadow-sm flex items-center justify-center">Batch Multicall</div>
-      <div className="rounded-lg border border-primary/30 bg-white dark:bg-zinc-950 p-2 text-center text-xs font-medium dark:text-zinc-200 shadow-sm flex items-center justify-center">Troves</div>
-      <div className="rounded-lg border border-primary/30 bg-white dark:bg-zinc-950 p-2 text-center text-xs font-medium dark:text-zinc-200 shadow-sm flex items-center justify-center">Endur LST</div>
-      <div className="rounded-lg border border-primary/30 bg-white dark:bg-zinc-950 p-2 text-center text-xs font-medium dark:text-zinc-200 shadow-sm flex items-center justify-center">Portfolio</div>
-      <div className="rounded-lg border border-primary/30 bg-white dark:bg-zinc-950 p-2 text-center text-xs font-medium dark:text-zinc-200 shadow-sm flex items-center justify-center">Tongo Cash</div>
-    </div>
-  </div>
+| Service | Contents |
+| --- | --- |
+| `tx` | The one way to send a transaction: simulation, checks, signature, confirmation |
+| `limits` | Spending limits, and the record of what was spent in the last 24 hours |
+| `wallet` | Keystores, the signer for local keys, and the context that every operation gets |
+| `auth`, `api` | Sessions, and the client of the auth server |
+| `rpc` | Transport to Starknet nodes: batches, failover, submissions |
+| `starkzap` | Setup of the [Starkzap SDK](/docs/integrations/starkzap) and the paymaster |
+| `tokens`, `price`, `config` | Token list and balances, USD prices, settings |
+| `batch` | Merges several operations into one transaction |
 
-  <div className="flex justify-center text-zinc-400 dark:text-zinc-600">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 4L12 20M12 20L6 14M12 20L18 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-  </div>
+The [auth server](/docs/architecture/auth-server) in `server/` and this site in `docs/` are separate packages. The [Telegram bot](/docs/integrations/telegram-bot) is a separate repository.
 
-  {/* Layer 3: SDK Component */}
-  <div className="flex flex-col rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/50 overflow-hidden shadow-sm mx-auto w-full lg:w-3/4">
-    <div className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#1a1a1a] px-4 py-2.5 text-xs font-semibold text-zinc-500 uppercase tracking-wider text-center">
-      3. SDK Integration
-    </div>
-    <div className="p-4 text-center bg-white dark:bg-[#111111]">
-      <div className="font-semibold text-zinc-900 dark:text-zinc-100">Starkzap SDK (v3.0.0)</div>
-      <div className="text-[11px] text-zinc-500 mt-1">Wallet · TxBuilder · Tokens · Paymaster · Troves · LST</div>
-    </div>
-  </div>
+## The path of a transaction
 
-  <div className="flex justify-center text-zinc-400 dark:text-zinc-600">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 4L12 20M12 20L6 14M12 20L18 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-  </div>
+Every command and tool that moves funds takes this path. There is no other way to send one.
 
-  {/* Layer 4: Infrastructure */}
-  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-    <div className="flex flex-col rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] overflow-hidden shadow-sm">
-      <div className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#1a1a1a] px-4 py-2.5 text-xs font-semibold text-zinc-500 uppercase tracking-wider text-center">
-        Auth Server
-      </div>
-      <div className="p-4 text-center">
-        <span className="font-semibold text-zinc-900 dark:text-zinc-100">Hono + Privy TEE</span>
-        <div className="text-[11px] text-zinc-500 mt-1">Email OTP · Wallet · Sign · Gas</div>
-      </div>
-    </div>
-    <div className="flex flex-col rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] overflow-hidden shadow-sm">
-      <div className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#1a1a1a] px-4 py-2.5 text-xs font-semibold text-zinc-500 uppercase tracking-wider text-center">
-        Gas Abstraction
-      </div>
-      <div className="p-4 text-center">
-        <span className="font-semibold text-zinc-900 dark:text-zinc-100">AVNU Paymaster</span>
-        <div className="text-[11px] text-zinc-500 mt-1">Gasless execution</div>
-      </div>
-    </div>
-  </div>
+```text
+  CLI command                     MCP tool
+  src/commands                    src/mcp/tools
+       |                               |
+       +---------------+---------------+
+                       |
+                       v
+  prepareX(ctx, input)                 src/services/<protocol>
+  Checks the input, asks the protocol, and returns an Operation:
+  the calls, and what they may take from the wallet
+                       |
+                       v
+  runOperation(ctx, operation)         src/services/tx/execute.ts
 
-  <div className="flex justify-center text-zinc-400 dark:text-zinc-600 mt-2">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 4L12 20M12 20L6 14M12 20L18 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-  </div>
-
-  {/* Base Layer */}
-  <div className="mx-auto w-full max-w-[200px] rounded-xl border border-primary/50 bg-primary/10 p-3 text-center shadow-inner">
-    <div className="font-bold text-primary dark:text-primary">Starknet (L2)</div>
-  </div>
-</div>
-
-## Directory Structure
-
-```
-src/
-├── index.ts          # CLI entry point (Commander.js)
-├── commands/         # 14 command directories
-│   ├── auth/         # login, verify, logout
-│   ├── wallet/       # address, balance, send, deploy
-│   ├── trade/        # trade, multi-swap
-│   ├── staking/      # stake, unstake, rewards, pools, validators, stake-status
-│   ├── lending/      # lend-pools, lend-supply, lend-withdraw, lend-borrow, lend-repay, lend-close, lend-status, lend-monitor, lend-auto
-│   ├── dca/          # dca-preview, dca-create, dca-list, dca-cancel
-│   ├── troves/       # troves-list, troves-position, troves-deposit, troves-withdraw
-│   ├── lst/          # lst-position, lst-stats, lst-stake, lst-redeem, lst-exit-all
-│   ├── confidential/ # conf-setup, conf-balance, conf-fund, conf-transfer, conf-withdraw, conf-ragequit, conf-rollover
-│   ├── batch/        # batch multicall
-│   ├── portfolio/    # portfolio dashboard
-│   ├── config/       # config subcommands
-│   ├── chain/        # tx-status
-│   └── system/       # status (mcp-start is inline in index.ts)
-├── services/         # 17 service modules
-│   ├── starkzap/     # SDK client initialization + config
-│   ├── fibrous/      # DEX routing, calldata, pricing
-│   ├── vesu/         # Lending pool API + on-chain operations
-│   ├── staking/      # Validator resolution + pool operations
-│   ├── dca/          # DCA order management (create, cancel, list, preview)
-│   ├── troves/       # Troves vault strategy operations
-│   ├── lst/          # Endur liquid staking operations
-│   ├── confidential/ # Tongo Cash config + privacy-preserving transfers
-│   ├── tokens/       # Token resolution + balance queries
-│   ├── batch/        # Multicall composition via TxBuilder
-│   ├── simulate/     # Transaction simulation (fee estimation)
-│   ├── portfolio/    # Aggregated DeFi overview
-│   ├── auth/         # Session management (JWT persistence)
-│   ├── api/          # Backend API client
-│   ├── config/       # Configuration persistence
-│   ├── price/        # USD pricing via Fibrous
-│   └── swap/         # Multi-provider swap aggregation (Fibrous, AVNU, Ekubo)
-├── mcp/              # MCP server layer
-│   ├── server.ts     # Server setup + stdio transport
-│   ├── tools/        # 9 domain tool files + 2 utilities (Zod schemas)
-│   └── handlers/     # 13 domain handlers + 3 utility files
-└── lib/              # 16 shared utilities
-    ├── errors.ts     # ErrorCode enum (36 codes) + StarkfiError class
-    ├── parse-starknet-error.ts # Cairo hex decoding + error map (15 patterns)
-    ├── retry.ts      # Exponential backoff retry
-    ├── concurrency.ts # Sliding-window concurrent execution
-    ├── fetch.ts      # Fetch with AbortController timeout
-    ├── format.ts     # Table, result, and error formatting
-    ├── cli-helpers.ts # runCommand wrapper + outputResult
-    ├── command-runner.ts # withAuthenticatedWallet centralized runner
-    ├── validation.ts # Address and input validation
-    ├── types.ts      # Shared TypeScript types
-    ├── config.ts     # Config file paths (XDG-compliant)
-    ├── brand.ts      # CLI branding and colors
-    ├── command.ts    # Commander.js helpers
-    ├── send-with-preflight.ts # Mandatory simulation before tx execution
-    ├── tx-progress.ts # Real-time transaction progress tracking
-    └── resolve-network.ts # Network resolution priority chain
+    1. Spending limits     recipient, per transaction, per 24 hours
+    2. Approval            the person is asked, if a threshold is exceeded
+    3. Simulation          must succeed
+    4. Check of effects    nothing may leave that was not declared
+    5. Record              counts the spending towards the daily limit
+    6. Signature, sending  exactly the calls that were simulated
+    7. Confirmation        waits for the block, and reads the receipt
+                       |
+                       v
+  Result, or an error with a code
 ```
 
-## Key Design Patterns
+**Preparing.** A service validates the input and works out the calls. It returns an `Operation`, which declares what the user gives up (`spends`), the least that has to arrive (`receives`), share tokens that are returned (`burns`), tokens that only pass through (`passes`) and other people's accounts that get funds (`recipients`). Nothing is signed yet.
 
-### Service Layer Isolation
+**Limits and approval.** Limits are checked on the declared spending, valued in USD. If a price is missing, the transaction is refused. A person approves in the terminal or in a dialog of the MCP client. Nobody there to answer means no. In the MCP server an answer no longer counts once another transaction was sent, because the figures in the question may be wrong by then.
 
-Each service module is self-contained — the Fibrous service doesn't know about Vesu, and vice versa. Cross-service composition happens only in dedicated orchestrators:
+**Simulation.** An RPC node runs the calls on the current state. A revert stops the transaction here, before it costs a fee. For a new account the node runs the deployment first, in the same request. The paymaster then deploys it in the same transaction; without a paymaster, StarkFi deploys it before and simulates again. If that deployment is not confirmed in time, the transaction is not sent.
 
-- **`batch`** service composes swap + stake + supply + borrow + repay + withdraw + send + dca-create + dca-cancel + troves-deposit + troves-withdraw operations
-- **`portfolio`** service aggregates data from tokens, staking, and lending services
+**Check of effects.** StarkFi reads the token transfers, approvals and NFT transfers from the simulation and compares them with the declaration. More leaving than declared, less arriving, or an approval that was not declared is an error: `UNSAFE_TRANSACTION`. [Security](/docs/architecture/security#before-a-signature) says what this catches and what not.
 
-### Tool → Handler → Service (MCP)
+**Sending.** The calls that were simulated are the ones that are signed. They go to the paymaster, or directly to an RPC node with `starkfi config set-gas-token direct`. The message for the paymaster is written by StarkFi, see [Paymaster](/docs/integrations/paymaster#what-is-checked). A submission is sent once and never repeated, because a second one could be a second transaction. Without a clear answer the result is `TX_PENDING`.
 
-MCP tools use a three-layer pattern that separates concerns:
+**Confirmation.** A command waits up to 180 seconds. An MCP tool answers within 55 seconds and sends nothing after 45, because clients commonly give up on a call after 60 and the model then tries again. Starknet includes reverted transactions in blocks. StarkFi therefore looks at the execution status and reports a revert as an error. Fee and balance changes in the result come from the receipt. If a paymaster delivered it, StarkFi also asks your account whether it has executed what you signed. If not, the result is `TX_PENDING`: the paymaster named a transaction that is not yours.
 
-```
-Tool Registration (mcp/tools/)     → Zod schema + description
-       ↓
-Handler          (mcp/handlers/)   → Input validation + orchestration
-       ↓
-Service          (services/)       → Business logic + SDK calls
-```
+With `--simulate`, the path is shorter: the operation is prepared, checked against the limits, simulated and checked for its effects. Nobody is asked, and nothing is signed.
 
-This pattern keeps each layer testable and ensures MCP-specific concerns (schema validation, error formatting) don't leak into shared business logic.
+The MCP server prepares and sends one transaction after the other. Two at once would be built on balances that the first is about to change.
 
-### Concurrent Sliding Window
+### Several operations in one transaction
 
-Token balance queries and portfolio aggregation use a sliding-window concurrency pattern. Instead of issuing all RPC calls at once (which risks rate limiting) or processing sequentially (which is slow), a pool of workers pulls tasks from a shared queue:
+`batch` prepares its operations in order. Each one sees the balances that the ones before it leave, so it can spend what an earlier one delivers. Their calls and declarations are then merged into one `Operation`, which takes the path above. Starknet executes all calls of a transaction or none.
 
-```typescript
-// Example: Query 50 token balances with max 10 concurrent RPC calls
-const balances = await runConcurrent(tokens, 10, async (token) => {
-	const balance = await wallet.balanceOf(token);
-	return balance.isZero() ? undefined : { token, balance };
-});
-```
+## RPC
 
-### Error Recovery
+StarkFi reads the chain through a JSON-RPC endpoint. By default it uses public endpoints: one run by the Starknet Foundation, and one run by Allnodes as a second.
 
-All network operations use `withRetry()` for automatic retry with exponential backoff. Only retryable error codes (e.g., `NETWORK_ERROR`) trigger retries — domain errors (e.g., `INSUFFICIENT_BALANCE`) fail immediately. See the [Error Handling](/docs/architecture/error-handling) page for details.
+- **Batches.** Reads that start at the same moment travel as one request, and identical reads are sent once. If an endpoint does not accept batches, StarkFi sends the reads one by one, a few in parallel.
+- **Failover.** If a public endpoint does not answer within 20 seconds, or answers with a rate limit or a server error, the other one is asked. The endpoint that answered last is asked first the next time. After two rounds without an answer, the command fails with `NETWORK_ERROR`.
+- **Your own endpoint.** An endpoint set with `starkfi config set-rpc` or `STARKFI_RPC_URL` is used alone. StarkFi never falls back to a public one, because you chose who sees your requests.
+- **Submissions.** They are never batched, repeated or moved to another endpoint.
 
-### Transaction Simulation
+Requests to protocol APIs have a time limit. Most of them are repeated twice after a connection error, a rate limit or a server error.
 
-Every transactional command supports `--simulate` (CLI) or simulation parameters (MCP). Simulation executes the transaction in a dry-run against the Starknet RPC, returning estimated fees and call count without spending gas.
+## Start-up
 
-## Tech Stack
+The Starknet and protocol SDKs load only when a command needs them. `--help`, `--version` and usage errors do not wait for them.
 
-| Layer                 | Technology                                                                                           | Version         |
-| --------------------- | ---------------------------------------------------------------------------------------------------- | --------------- |
-| **Core SDK**          | [Starkzap](https://github.com/keep-starknet-strange/starkzap)                                        | v3.0.0          |
-| **CLI Framework**     | [Commander.js](https://github.com/tj/commander.js)                                                   | v14.0.3         |
-| **MCP Protocol**      | [@modelcontextprotocol/sdk](https://github.com/modelcontextprotocol/sdk)                             | v1.29.0         |
-| **Schema Validation** | [Zod](https://zod.dev/)                                                                              | v4.3.6          |
-| **Auth Server**       | [Hono](https://hono.dev/) + [Privy TEE](https://privy.io/)                                           | v4.12.7         |
-| **DEX Routing**       | [Fibrous](https://fibrous.finance/) (default), [AVNU](https://avnu.fi/), [Ekubo](https://ekubo.org/) | —               |
-| **Lending Protocol**  | [Vesu](https://vesu.io/) V2                                                                          | —               |
-| **Gas Abstraction**   | [AVNU](https://avnu.fi/) Paymaster                                                                   | —               |
-| **Terminal UI**       | [Chalk](https://github.com/chalk/chalk) + [Ora](https://github.com/sindresorhus/ora)                 | v5.6.2 / v9.3.0 |
-| **TypeScript**        | [TypeScript](https://www.typescriptlang.org/) (strict mode)                                          | v5.9.3          |
+The npm package contains its dependencies, so installing it installs no others.
 
-## Deep Dive
+## See also
 
-- **[Security Architecture](/docs/architecture/security)** — TEE isolation, MCP sandboxing, bot encryption, transaction security
-- **[Error Handling](/docs/architecture/error-handling)** — 36 typed error codes, Starknet error parsing, retry logic
-- **[Auth Server](/docs/architecture/auth-server)** — Hono server endpoints, middleware stack, and deployment
-- **[Development & Contributing](/docs/architecture/contributing)** — Local setup, build scripts, and contribution guidelines
+- [Security](/docs/architecture/security)
+- [Errors](/docs/architecture/error-handling)
+- [Contributing](/docs/architecture/contributing), with how to add a protocol

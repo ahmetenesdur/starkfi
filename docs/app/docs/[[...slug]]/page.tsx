@@ -1,22 +1,33 @@
-import { source } from "@/lib/source";
-import { DocsPage, DocsBody, DocsTitle, DocsDescription, PageLastUpdate } from "fumadocs-ui/page";
-import { MarkdownCopyButton, ViewOptionsPopover } from "fumadocs-ui/layouts/docs/page";
-import { notFound } from "next/navigation";
+import {
+	DocsBody,
+	DocsDescription,
+	DocsPage,
+	DocsTitle,
+	MarkdownCopyButton,
+	PageLastUpdate,
+	ViewOptionsPopover,
+} from "fumadocs-ui/layouts/docs/page";
 import defaultMdxComponents from "fumadocs-ui/mdx";
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { lastModifiedOf } from "@/lib/last-modified";
+import { markdownUrl } from "@/lib/llms";
+import { baseOpenGraph } from "@/lib/site";
+import { source } from "@/lib/source";
 
-export default async function Page(props: { params: Promise<{ slug?: string[] }> }) {
+export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
 	const params = await props.params;
 	const page = source.getPage(params.slug);
 	if (!page) notFound();
 
-	const MDX = page.data.body;
+	const { body: MDX, toc } = await page.data.load();
+	const lastModified = lastModifiedOf(page);
 	const filePath = `docs/content/docs/${page.path}`;
 	const githubUrl = `https://github.com/ahmetenesdur/starkfi/blob/main/${filePath}`;
-	const markdownUrl = `/api/markdown/${page.path}`;
 
 	return (
 		<DocsPage
-			toc={page.data.toc}
+			toc={toc}
 			tableOfContent={{ style: "clerk" }}
 			breadcrumb={{
 				includeRoot: { url: "/docs" },
@@ -26,8 +37,8 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
 			<DocsTitle>{page.data.title}</DocsTitle>
 			<DocsDescription>{page.data.description}</DocsDescription>
 			<div className="flex items-center gap-1.5 mb-6 -mt-2">
-				<MarkdownCopyButton markdownUrl={markdownUrl} />
-				<ViewOptionsPopover markdownUrl={markdownUrl} githubUrl={githubUrl} />
+				<MarkdownCopyButton markdownUrl={markdownUrl(page.url)} />
+				<ViewOptionsPopover markdownUrl={markdownUrl(page.url)} githubUrl={githubUrl} />
 			</div>
 			<DocsBody>
 				<MDX components={defaultMdxComponents} />
@@ -40,7 +51,7 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
 			>
 				Edit on GitHub
 			</a>
-			{page.data.lastModified && <PageLastUpdate date={page.data.lastModified} />}
+			{lastModified && <PageLastUpdate date={lastModified} />}
 		</DocsPage>
 	);
 }
@@ -49,7 +60,7 @@ export function generateStaticParams() {
 	return source.generateParams();
 }
 
-export async function generateMetadata(props: { params: Promise<{ slug?: string[] }> }) {
+export async function generateMetadata(props: PageProps<"/docs/[[...slug]]">): Promise<Metadata> {
 	const params = await props.params;
 	const page = source.getPage(params.slug);
 	if (!page) notFound();
@@ -57,5 +68,15 @@ export async function generateMetadata(props: { params: Promise<{ slug?: string[
 	return {
 		title: page.data.title,
 		description: page.data.description,
+		alternates: {
+			canonical: page.url,
+			types: { "text/markdown": markdownUrl(page.url) },
+		},
+		openGraph: {
+			...baseOpenGraph,
+			type: "article",
+			url: page.url,
+			modifiedTime: lastModifiedOf(page)?.toISOString(),
+		},
 	};
 }

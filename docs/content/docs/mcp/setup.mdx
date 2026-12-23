@@ -1,109 +1,212 @@
 ---
 title: MCP Setup
-description: Configure StarkFi MCP server in Claude, Cursor, Antigravity, and other AI clients
+description: Connect StarkFi to Claude Desktop, Claude Code, Cursor, VS Code or another MCP client
 ---
 
-## Step 1: Authenticate
+You need Node.js 22.12 or later. Nothing else has to be installed: the client starts the server with `npx`.
 
-Before the MCP server can execute any transactions, you must authenticate the CLI locally. The hosted auth server is currently offline, so first start your own and point the CLI at it ([Self-hosting the auth server](/docs/authentication#self-hosting-the-auth-server)):
+## 1. Set up a wallet
+
+The server uses the wallet that is active on this machine, the one `starkfi address` shows. No tool can create, import or show a key, so do this in a terminal:
 
 ```bash
-export STARKFI_API_URL=http://localhost:3001   # your auth server
-npx starkfi@latest auth login user@example.com
-# Check your email for the OTP code
-npx starkfi@latest auth verify user@example.com 123456
+npx starkfi@latest auth create
 ```
 
-This creates a local session that the MCP server uses for all operations. The session persists across restarts and records which auth server issued it; the MCP server signs and sponsors transactions through that server, so keep it running.
+[Authentication](/docs/authentication) covers importing a key and logging in to an auth server. An agent that only looks at quotes, pools or other people's accounts needs no wallet.
 
-## Step 2: Configure Your AI Client
+Give the agent a wallet of its own, with only the funds it needs. `starkfi auth use` switches between the wallets on this machine. The server follows without a restart, but it knows only one password.
+
+## 2. Set limits
+
+```bash
+npx starkfi@latest limits set --per-tx 50 --daily 200 --approval-above 20
+```
+
+See [Limit what an agent can do](/docs/mcp#limit-what-an-agent-can-do) for read-only mode and the other measures.
+
+## 3. Add the server to your client
+
+The examples start the server without a password. It can then read and simulate, but not sign with a wallet on this machine. [Step 4](#4-let-the-server-sign) adds the password.
 
 ### Claude Desktop
 
-Add to `claude_desktop_config.json`:
+Open **Settings → Developer → Edit Config**. This opens `claude_desktop_config.json`:
+
+| System | Path |
+| --- | --- |
+| macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Linux | `~/.config/Claude/claude_desktop_config.json` |
 
 ```json
 {
-	"mcpServers": {
-		"starkfi": {
-			"command": "npx",
-			"args": ["-y", "starkfi@latest", "mcp-start"]
-		}
-	}
+  "mcpServers": {
+    "starkfi": {
+      "command": "npx",
+      "args": ["-y", "starkfi@latest", "mcp-start"]
+    }
+  }
 }
 ```
+
+Quit Claude Desktop completely and start it again. ([Claude Desktop instructions](https://modelcontextprotocol.io/docs/develop/connect-local-servers))
+
+### Claude Code
+
+```bash
+claude mcp add --scope user --transport stdio starkfi -- npx -y starkfi@latest mcp-start
+```
+
+`--scope user` makes the server available in all your projects. Without it, Claude Code adds it to the current project only. Options for StarkFi, such as `--read-only`, go at the end of the line. `/mcp` shows whether the server is connected. ([Claude Code instructions](https://code.claude.com/docs/en/mcp))
 
 ### Cursor
 
-Add to `.cursor/mcp.json`:
+Edit `~/.cursor/mcp.json` for all projects, or `.cursor/mcp.json` in one project:
 
 ```json
 {
-	"mcpServers": {
-		"starkfi": {
-			"command": "npx",
-			"args": ["-y", "starkfi@latest", "mcp-start"]
-		}
-	}
+  "mcpServers": {
+    "starkfi": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "starkfi@latest", "mcp-start"]
+    }
+  }
 }
 ```
 
-### Antigravity
+Cursor's documentation now calls the app Grok Build. The files keep their names. ([Cursor instructions](https://cursor.com/docs/mcp))
 
-Add to `~/.gemini/antigravity/mcp_config.json`:
+### VS Code
+
+Copilot in VS Code reads `~/.copilot/mcp-config.json` for all workspaces, and `.mcp.json` in the root of one workspace. To edit the first one in VS Code, run **Chat: Open Customizations**, select **MCP Servers**, **Add Server**, and then **Global → Copilot Global**.
 
 ```json
 {
-	"mcpServers": {
-		"starkfi": {
-			"command": "npx",
-			"args": ["-y", "starkfi@latest", "mcp-start"]
-		}
-	}
+  "mcpServers": {
+    "starkfi": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "starkfi@latest", "mcp-start"],
+      "tools": ["*"]
+    }
+  }
 }
 ```
 
-### Other MCP Clients
+Older instructions use `.vscode/mcp.json` with a `servers` object. VS Code keeps that format only for its deprecated Local harness. ([VS Code instructions](https://code.visualstudio.com/docs/agents/reference/mcp-configuration))
 
-Any MCP-compatible client can connect. The server uses **stdio transport** (standard MCP protocol). Use the same command configuration:
+### Another client
 
-- **Command:** `npx`
-- **Args:** `["-y", "starkfi@latest", "mcp-start"]`
+Any client that can start a local server over stdio works:
 
-## Environment Variables
+| Setting | Value |
+| --- | --- |
+| Transport | stdio |
+| Command | `npx` |
+| Arguments | `-y`, `starkfi@latest`, `mcp-start` |
+| Environment | optional, see below |
 
-| Variable          | Required | Default                                       | Description                                                                                                  |
-| ----------------- | -------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `STARKFI_API_URL` | No       | `https://starkfi-production.up.railway.app` (offline) | Auth server used by `auth login` / `auth verify`. Later commands use the server recorded in the session. |
+### Options and environment
 
-## Step 3: Verify Connection
+Add options after `mcp-start` in `args`, each word as its own entry:
 
-Once connected, ask your AI agent:
+```json
+"args": ["-y", "starkfi@latest", "mcp-start", "--toolsets", "wallet,trade"]
+```
 
-> "What StarkFi tools are available?"
+Variables go into an `env` object next to `args`. They apply to this server only:
 
-It should list all 51 tools across Auth, Wallet, Trade, Staking, Lending, DCA, Troves, LST, and Confidential categories.
+```json
+"env": { "STARKFI_NETWORK": "sepolia", "STARKFI_MAX_TX_USD": "20" }
+```
 
-You can also verify the session is active:
+[Configuration](/docs/configuration) lists the variables. Restart the server after you change its options or variables. Settings and limits made with the `starkfi` command apply without a restart.
 
-> "Check my StarkFi auth status"
+`starkfi@latest` runs the newest release each time the server starts. To decide yourself when to update, write a version number instead of `latest`.
 
-This calls `get_auth_status` and confirms the session, wallet address, and network.
+## 4. Let the server sign
 
-## Manual Start
+This step is for a wallet on this machine. With an auth server, the session from `starkfi auth login` is enough, and there is no password.
 
-You can also start the server manually for debugging:
+The server cannot ask for the keystore password, because its input belongs to the MCP connection. It reads the password from `STARKFI_KEYSTORE_PASSWORD`. If you use confidential transfers, the Tongo key must have the same password.
+
+### In the configuration file
+
+```json
+"env": { "STARKFI_KEYSTORE_PASSWORD": "<your keystore password>" }
+```
+
+> **The password is then plain text on your disk.** Whoever can read this file and the keystore has your wallet: a program that runs under your user account, a backup, a synced folder. A leaked key cannot be revoked; you would have to move the funds to a new account.
+
+- Use a wallet that holds only what the agent needs.
+- Use a password that you use nowhere else.
+- Never put it into a file inside a project, such as `.mcp.json` or `.cursor/mcp.json`. Such files end up in version control.
+
+### As a reference
+
+Some clients can fill in a variable from their own environment. The file then contains no password:
+
+| Client | Value of `STARKFI_KEYSTORE_PASSWORD` in `env` |
+| --- | --- |
+| Claude Code | `${STARKFI_KEYSTORE_PASSWORD}` |
+| Cursor | `${env:STARKFI_KEYSTORE_PASSWORD}` |
+| VS Code | `${STARKFI_KEYSTORE_PASSWORD}` |
+
+For Claude Code, the single quotes keep your shell from filling it in too early:
 
 ```bash
-starkfi mcp-start
+claude mcp add --scope user --transport stdio starkfi \
+  --env 'STARKFI_KEYSTORE_PASSWORD=${STARKFI_KEYSTORE_PASSWORD}' \
+  -- npx -y starkfi@latest mcp-start
 ```
 
-The server communicates over **stdio** — it reads from `stdin` and writes to `stdout` following the MCP protocol.
+If the server is already registered, remove it first with `claude mcp remove starkfi`. Then type the password once per terminal session, and start the client from that terminal:
 
----
+```bash
+read -rs STARKFI_KEYSTORE_PASSWORD && export STARKFI_KEYSTORE_PASSWORD
+claude
+```
 
-## See Also
+The password now exists only while the client runs. Other programs of your user account can still read it there, and so can an agent that runs shell commands.
 
-- **[MCP Overview](/docs/mcp)** — Tool categories, discovery, and architecture
-- **[Auth & Config Tools](/docs/mcp/tools-auth)** — First tools to verify after setup
-- **[Security Architecture](/docs/architecture/security)** — MCP security model and tool sandboxing
+### Not at all
+
+Without the password, the agent can prepare and simulate a transaction, except for confidential transfers. You then send it yourself in a terminal, where StarkFi asks for the password.
+
+## 5. Check the connection
+
+Ask the agent: "Check my StarkFi wallet status." It calls `get_auth_status`, which shows the address, the network, how fees are paid and your limits.
+
+For a local wallet, this does not prove that the password is right. StarkFi needs the password only when it signs.
+
+## Troubleshooting
+
+To see what the client sees, start the server in a terminal:
+
+```bash
+npx -y starkfi@latest mcp-start
+```
+
+It prints one line with its version and the tools of each group, and then waits for a client. Stop it with Ctrl+C.
+
+| Problem | Reason and fix |
+| --- | --- |
+| The client reports that `npx` was not found | Apps started from the desktop may not know the `PATH` of your shell. Use the full path that `which npx` prints (`where npx` on Windows) as `command` |
+| The server stops at once | Node.js may be older than 22.12. Check with `node --version`; the terminal shows the error |
+| Tools are missing | `--read-only` or `--toolsets` leaves them out, or the variables `STARKFI_MCP_READ_ONLY` and `STARKFI_MCP_TOOLSETS` |
+| `AUTH_REQUIRED` | No wallet is active for the user account that runs the client. A container and WSL have their own home directory |
+| `KEYSTORE_LOCKED` | `STARKFI_KEYSTORE_PASSWORD` is missing or wrong in the server's environment |
+| `APPROVAL_REQUIRED` | The client cannot show the question, or it was declined. Send the transaction in a terminal, or raise the threshold there |
+| `WALLET_NOT_DEPLOYED` | An imported Braavos account has to be deployed before anything else. `error` names the commands to run in a terminal |
+| `NETWORK_ERROR` | The public RPC endpoints may be rate limited. Try again shortly, or set your own with `starkfi config set-rpc <url>` |
+| The client gives up on a call that sends a transaction | The transaction may have been sent. Check your balances before you repeat it |
+
+Messages go to standard error, which most clients keep in a log. Claude Desktop writes them to `mcp-server-starkfi.log` in `~/Library/Logs/Claude` (macOS), `%APPDATA%\Claude\logs` (Windows) or `~/.config/Claude/logs` (Linux). Set `STARKFI_DEBUG` to `1` in `env` for more detail.
+
+## See also
+
+- [What the server offers](/docs/mcp)
+- [Security](/docs/architecture/security)
+- [Errors](/docs/architecture/error-handling)

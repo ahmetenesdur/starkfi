@@ -7,7 +7,7 @@
 
 /* StarkFi brand overrides — monochrome zinc/silver matching landing page */
 :root {
-	--color-fd-primary: oklch(63.9% 0.01 260); /* zinc-500 #71717a */
+	--color-fd-primary: oklch(44.2% 0.017 285.786); /* zinc-600 #52525b — zinc-500 is too faint */
 	--fd-layout-width: 1400px;
 }
 

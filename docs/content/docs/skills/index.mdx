@@ -1,139 +1,69 @@
 ---
-title: Agent Skills
-description: 12 pre-packaged multi-step workflows for AI agents — install in one command
+title: Skills
+description: Instructions that teach a coding agent to use the StarkFi command line
 ---
 
-## What Are Skills?
+A skill is a file with instructions that an AI agent reads when a task calls for it. StarkFi's skills tell an agent which `starkfi` commands to run, what to show you before a transaction, and what to do when a command fails.
 
-Skills are pre-packaged, multi-step workflows that AI agents can follow to accomplish complex DeFi tasks on Starknet. Each skill contains a `SKILL.md` file with step-by-step instructions, prerequisites, error handling, and expected outcomes.
+They are for agents that can run shell commands, such as Claude Code or Cursor. An agent without a shell needs the [MCP server](/docs/mcp) instead.
 
-Unlike MCP tools (which are individual function calls), skills orchestrate **multiple tools and decisions** into a complete workflow — for example, checking auth status → fetching a swap quote → confirming with the user → executing → verifying the transaction.
-
-## Installation
-
-Install all 12 StarkFi skills into your AI assistant with a single command:
+## Install
 
 ```bash
 npx skills add ahmetenesdur/starkfi
 ```
 
-This uses [Vercel's Skills CLI](https://skills.sh) to add the skills directly to your agent (e.g., Antigravity, Claude Code).
+The [skills CLI](https://skills.sh) asks which skills to install, and for which agents. Without `-g` it installs them for the current project, with `-g` for all your projects.
 
-### Prerequisites
-
-1. **Node.js** v22 or later
-2. **StarkFi Auth Server** running (required for authentication and transaction signing). The hosted default is currently offline: [run your own](/docs/authentication#self-hosting-the-auth-server) and set `STARKFI_API_URL`
-3. No manual CLI installation needed — all skills use `npx starkfi@latest` internally
-
-## Available Skills
-
-| Skill                   | Category    | Description                                           |
-| ----------------------- | ----------- | ----------------------------------------------------- |
-| **authenticate-wallet** | auth        | Email OTP login, session management, wallet deploy    |
-| **balance**             | wallet-data | Check STRK, ETH, and ERC-20 token balances            |
-| **send**                | transaction | Transfer tokens to a Starknet address                 |
-| **trade**               | transaction | Swap tokens via Fibrous aggregation                   |
-| **multi-swap**          | transaction | Multiple swaps in one transaction (up to 3 pairs)     |
-| **batch**               | transaction | Combine swap + stake + supply + send + borrow + repay + withdraw + DCA in one multicall |
-| **staking**             | transaction | Stake, unstake, claim, compound rewards               |
-| **lending**             | transaction | Vesu V2: supply, borrow, repay, monitor, auto-rebalance |
-| **dca**                 | transaction | DCA: preview, create, list, cancel recurring buy orders  |
-| **confidential**        | transaction | Tongo Cash: fund, transfer, withdraw, ragequit, rollover (ZK privacy) |
-| **portfolio**           | wallet-data | DeFi dashboard + portfolio optimization via rebalancing  |
-| **config**              | utility     | RPC, network, gas settings, transaction status        |
-
-## Getting Started
-
-### Typical Workflow
-
-Skills follow a natural progression — authenticate first, then check your state, then execute operations:
-
-```
-1. authenticate-wallet  →  Login and verify your session
-2. balance / portfolio  →  Check funds and existing positions
-3. trade / send / ...   →  Execute DeFi operations
-4. config (tx-status)   →  Verify transaction results
+```bash
+npx skills add ahmetenesdur/starkfi --list          # show the skills without installing
+npx skills add ahmetenesdur/starkfi --skill trade   # install one
+npx skills update                                   # get newer versions
 ```
 
-### Trigger Examples
+You need Node.js 22.12 or later. The skills run StarkFi with `npx`, so you do not have to install it.
 
-Your AI agent automatically selects the right skill based on what you say:
+## Before you start
 
-| You say...                      | Skill triggered       |
-| ------------------------------- | --------------------- |
-| "Log me in with my email"       | `authenticate-wallet` |
-| "How much STRK do I have?"      | `balance`             |
-| "What's in my wallet?"          | `balance`             |
-| "Send 10 USDC to 0x04a3..."     | `send`                |
-| "Swap 100 USDC for ETH"         | `trade`               |
-| "Get me the best price for ETH" | `trade`               |
-| "Swap USDC→ETH and USDT→STRK"   | `multi-swap`          |
-| "Swap ETH then stake STRK"      | `batch`               |
-| "Withdraw from lending and swap" | `batch`              |
-| "Stake 1000 STRK with Karnot"   | `staking`             |
-| "Earn yield on my STRK"         | `staking`             |
-| "Supply 500 USDC to Prime pool" | `lending`             |
-| "Is my position safe?"          | `lending`             |
-| "Fix my risky position"         | `lending`             |
-| "Show me my portfolio"          | `portfolio`           |
-| "Rebalance to 50% ETH, 30% USDC" | `portfolio`         |
-| "What am I worth on Starknet?"  | `portfolio`           |
-| "DCA 100 USDC into ETH daily"   | `dca`                 |
-| "Show my active DCA orders"     | `dca`                 |
-| "Cancel my recurring buy"       | `dca`                 |
-| "I'm getting rate limit errors" | `config`              |
-| "Switch to testnet"             | `config`              |
-| "Enable free gas mode"          | `config`              |
-| "Set up my Tongo account"       | `confidential`        |
-| "Fund 100 USDC confidentially"  | `confidential`        |
-| "Send 50 tokens privately"      | `confidential`        |
+1. Set up a wallet in a terminal, not in the chat: `starkfi auth create`. A key or password that you type into a chat reaches the model and its provider.
+2. Set limits: `starkfi limits set --per-tx 50 --daily 200`. Loosening them later needs a confirmation in a terminal.
+3. To let the agent send transactions with a wallet on this machine, it needs `STARKFI_KEYSTORE_PASSWORD` in its environment. Without it, the agent can still read and simulate.
 
-## Skill Structure
+> An agent that runs shell commands can do what your user account can do. It can read the password from its environment and edit the file with your limits. Give it a wallet that holds only what you can afford to lose. [Security](/docs/architecture/security#agents) explains why.
 
-Each skill is a self-contained directory with a `SKILL.md` file:
+## The skills
 
-```
-skills/
-├── authenticate-wallet/
-│   └── SKILL.md
-├── trade/
-│   └── SKILL.md
-├── staking/
-│   └── SKILL.md
-└── ...
-```
+| Skill | For |
+| --- | --- |
+| [authenticate-wallet](https://github.com/ahmetenesdur/starkfi/tree/main/skills/authenticate-wallet) | Setting up, checking and deploying a wallet |
+| [balance](https://github.com/ahmetenesdur/starkfi/tree/main/skills/balance) | Token balances |
+| [portfolio](https://github.com/ahmetenesdur/starkfi/tree/main/skills/portfolio) | An overview of everything an account holds, and rebalancing |
+| [send](https://github.com/ahmetenesdur/starkfi/tree/main/skills/send) | Transfers |
+| [trade](https://github.com/ahmetenesdur/starkfi/tree/main/skills/trade) | One swap |
+| [multi-swap](https://github.com/ahmetenesdur/starkfi/tree/main/skills/multi-swap) | Several swaps in one transaction |
+| [batch](https://github.com/ahmetenesdur/starkfi/tree/main/skills/batch) | Different operations in one transaction |
+| [staking](https://github.com/ahmetenesdur/starkfi/tree/main/skills/staking) | Staking with a validator |
+| [lst](https://github.com/ahmetenesdur/starkfi/tree/main/skills/lst) | Liquid staking with Endur |
+| [lending](https://github.com/ahmetenesdur/starkfi/tree/main/skills/lending) | Supplying, borrowing and watching loans on Vesu |
+| [dca](https://github.com/ahmetenesdur/starkfi/tree/main/skills/dca) | Recurring buys |
+| [troves](https://github.com/ahmetenesdur/starkfi/tree/main/skills/troves) | Yield vaults |
+| [confidential](https://github.com/ahmetenesdur/starkfi/tree/main/skills/confidential) | Transfers with a hidden amount |
+| [config](https://github.com/ahmetenesdur/starkfi/tree/main/skills/config) | Settings, and the status of a transaction |
 
-Every `SKILL.md` follows a consistent structure:
+You do not call a skill by name. Say what you want, such as "Swap 100 USDC for ETH", and the agent picks the matching one.
 
-| Section              | Purpose                                                |
-| -------------------- | ------------------------------------------------------ |
-| **YAML Frontmatter** | Name, description (triggers AI matching), and metadata |
-| **Prerequisites**    | Required auth state, minimum versions                  |
-| **Rules**            | Hard constraints the agent must follow                 |
-| **Commands**         | CLI commands with full syntax                          |
-| **Parameters**       | Options table with types and defaults                  |
-| **Examples**         | Real-world command examples                            |
-| **Error Handling**   | Error → cause → resolution table                       |
-| **Related Skills**   | Cross-references to complementary skills               |
+## Skills or MCP?
 
-## How Agents Use Skills
+| | Skills | MCP server |
+| --- | --- | --- |
+| The agent | runs shell commands | calls tools |
+| You approve | commands, in the agent's own way | tool calls, in the client's own way |
+| Approval above your threshold | needs a terminal, so it is refused | shown by the client, if it supports that |
+| Read-only mode and toolsets | no | yes |
 
-When an MCP-compatible agent (like Claude, Cursor, or Windsurf) connects to StarkFi:
+Limits, simulation and checks are the same, because both use the same code. To confine an agent, prefer the MCP server.
 
-1. The agent discovers available skills via the `skills/` directory
-2. It matches the user's intent to the best skill using the **description** field
-3. The `SKILL.md` provides a structured recipe — the agent follows it step by step
-4. Each step maps to a CLI command (via `npx starkfi@latest`)
-5. Error handling tables tell the agent exactly what to do when things fail
+## See also
 
-### Skills vs MCP Tools
-
-|              | Skills                                                 | MCP Tools                 |
-| ------------ | ------------------------------------------------------ | ------------------------- |
-| **Scope**    | Multi-step workflows                                   | Single function calls     |
-| **Format**   | Markdown instructions                                  | JSON-schema typed tools   |
-| **Usage**    | Agent reads and follows                                | Agent calls directly      |
-| **Example**  | "Complete a swap" (quote → confirm → execute → verify) | `swap_tokens(args)`       |
-| **Best for** | Complex workflows with decisions                       | Simple, atomic operations |
-
-Skills and MCP tools are complementary — an agent can use skills for guided workflows and MCP tools for ad-hoc operations.
+- [Command reference](/docs/cli/reference)
+- [MCP server](/docs/mcp)

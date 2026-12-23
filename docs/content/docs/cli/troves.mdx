@@ -1,96 +1,102 @@
 ---
-title: Troves Commands
-description: DeFi yield vault strategies — list, deposit, withdraw, and check positions
+title: Vaults
+description: Deposit into Troves strategies and withdraw again
 ---
 
-> **Prerequisite:** Requires an active authenticated session. Run `starkfi auth login` first.
+A [Troves](https://troves.fi) vault takes your tokens and runs a strategy with them, for example providing liquidity to an exchange or lending. You own a share of the vault. Its value rises or falls with the strategy. Troves runs on mainnet only.
 
-## Overview
-
-Troves commands let you interact with DeFi yield vault strategies on Starknet. Strategies include single-asset vaults (e.g. STRK Evergreen), LP vaults (e.g. Ekubo STRK/USDC), and leveraged strategies — all audited and managed by the Troves protocol.
-
-## Commands
-
-### `troves-list`
-
-List all active vault strategies with APY, TVL, risk tier, and deposit tokens.
+## Choose a strategy
 
 ```bash
 starkfi troves-list
-starkfi troves-list --json
 ```
 
-**Output columns:** ID, Name, APY, TVL, Tokens, Risk Factor, Audited
-
-### `troves-position`
-
-Show your position in a specific strategy — share balance and underlying asset value.
-
-```bash
-starkfi troves-position <strategy-id>
-starkfi troves-position evergreen_strk --json
+```text
+  ID                Tokens       APY      TVL         Risk  Status  Deposits
+  ────────────────  ───────────  ───────  ──────────  ────  ──────  ────────
+  hyper_xstrk       xSTRK        19.44%   $471567.73  1.5   Hot     open
+  ekubo_cl_strketh  STRK + ETH   550.79%  $26614.93   3     Active  open
+  evergreen_strk    STRK         0.02%    $1606.17    1.1   Active  open
+  evergreen_eth     ETH          -0.13%   $6125.92    1.1   Active  open
+  ...
 ```
 
-| Argument | Required | Description |
-| --- | --- | --- |
-| `strategy-id` | ✅ | Strategy identifier (from `troves-list`) |
+- **APY** is Troves' figure for the yearly yield. It is based on the past, changes quickly and can be negative. A very high value rarely lasts.
+- **TVL** is how much is deposited in total.
+- **Risk** is Troves' own rating. Higher is riskier. It is not an assessment by StarkFi.
+- **Deposits** are closed when Troves takes none, or when your version of StarkFi does not know the strategy's vault yet.
 
-### `troves-deposit`
+What you risk depends on the strategy:
 
-Deposit tokens into a vault strategy.
+- Strategies with two tokens provide liquidity. When the price of one token moves against the other, your share can end up worth less than if you had just kept both. This is called impermanent loss.
+- Strategies that borrow can be liquidated.
+- A bug in the vault, or in a protocol it uses, can cost you the deposit.
 
-```bash
-starkfi troves-deposit <amount> <strategy-id> [-t <token>]
-```
-
-| Argument/Flag | Required | Default | Description |
-| --- | --- | --- | --- |
-| `amount` | ✅ | — | Amount to deposit |
-| `strategy-id` | ✅ | — | Strategy identifier |
-| `-t, --token` | ❌ | STRK | Token symbol to deposit |
-
-**Examples:**
+## Deposit
 
 ```bash
+starkfi troves-deposit 100 evergreen_strk --simulate
 starkfi troves-deposit 100 evergreen_strk
-starkfi troves-deposit 0.5 ekubo_cl_strketh -t ETH
 ```
 
-### `troves-withdraw`
+StarkFi assumes STRK. For a strategy with another token, name it: `starkfi troves-deposit 10 hyper_xstrk -t xSTRK`.
 
-Withdraw tokens from a vault strategy.
+A strategy with two tokens needs an amount of each:
 
 ```bash
-starkfi troves-withdraw <amount> <strategy-id> [-t <token>]
+starkfi troves-deposit 0.5 ekubo_cl_strketh -t ETH --amount2 100 --token2 STRK --simulate
 ```
 
-| Argument/Flag | Required | Default | Description |
-| --- | --- | --- | --- |
-| `amount` | ✅ | — | Amount to withdraw |
-| `strategy-id` | ✅ | — | Strategy identifier |
-| `-t, --token` | ❌ | STRK | Token symbol to withdraw |
+```text
+✔ Simulation passed; nothing was sent
+  Strategy ID        ekubo_cl_strketh
+  Vault              0x04ce3024b0ee879009112d7b0e073f8a87153dd35b029347d4247ffe48d28f51
+  Amounts            100 STRK, 0.5 ETH
+  Deposits           99.999999999999999983 STRK, 0.00740366364907043 ETH
+  ...
+  Note               The vault takes the two tokens in its current ratio; the rest stays in your wallet.
+```
 
-**Examples:**
+`Amounts` is what you allowed, `Deposits` is what the vault takes. Here most of the ETH stays in the wallet.
+
+## See your positions
 
 ```bash
-starkfi troves-withdraw 50 evergreen_strk
-starkfi troves-withdraw 0.25 ekubo_cl_strketh -t ETH
+starkfi troves-position
 ```
 
-## Best Practices
+```text
+  Strategy     Value             APY
+  ───────────  ────────────────  ──────
+  hyper_xstrk  174.542839 xSTRK  19.44%
+```
 
-1. **List before depositing** — Always run `troves-list` to verify the strategy exists and check the current APY
-2. **Check positions** — Use `troves-position` to see your current deposit before adding more or withdrawing
-3. **Understand risk** — Check the `riskFactor` and `isAudited` fields before depositing
+This checks all strategies, including those that are closed to new deposits.
 
-## Batch Support
-
-Troves operations can be combined with other DeFi operations in a single atomic transaction:
+## Withdraw
 
 ```bash
-starkfi batch --swap "100 USDC STRK" --troves-deposit "100 STRK evergreen_strk"
+starkfi troves-withdraw 50 hyper_xstrk -t xSTRK --simulate
 ```
 
----
+```text
+✔ Simulation passed; nothing was sent
+  Strategy ID        hyper_xstrk
+  Vault              0x046c7a54c82b1fe374353859f554a40b8bd31d3e30f742901579e7b57b1b5960
+  Amount             50 xSTRK
+  ...
+  Note               The tokens do not arrive in this transaction: the vault issues a request, and Troves pays it out by itself. It states 1-2 hours as typical.
+```
 
-> **MCP equivalents:** [Troves Tools](/docs/mcp/tools-troves) — `list_troves_strategies`, `get_troves_position`, `troves_deposit`, `troves_withdraw`
+The amount is in the token, not in shares. `max` empties the position, and needs no second amount in a strategy with two tokens.
+
+**Some strategies pay out later**, like this one. The note tells you. Until then the tokens are neither in your wallet nor in your position.
+
+## What can go wrong
+
+- **The strategy takes no deposits.** StarkFi refuses deposits into strategies that Troves has closed. You can still withdraw from them.
+- **StarkFi does not know the strategy.** It only deposits into vaults it has on record. Update StarkFi to use a strategy that Troves has added since.
+- **Troves does not answer.** Troves prepares the calls for each deposit and withdrawal. When its API fails for a strategy, you cannot use that strategy through StarkFi until it works again.
+- **StarkFi refuses to sign.** It checks the calls from Troves. It only accepts the vault it has on record, and only calls that move your tokens into the vault, or shares out of it, for your own account.
+
+Options: [`troves-list`](/docs/cli/reference#troves-list), [`troves-position`](/docs/cli/reference#troves-position), [`troves-deposit`](/docs/cli/reference#troves-deposit), [`troves-withdraw`](/docs/cli/reference#troves-withdraw). For agents: [Troves tools](/docs/mcp/tools-troves).
