@@ -34,7 +34,7 @@
 			"environmentVariables": [
 				{
 					"name": "STARKFI_API_URL",
-					"description": "URL of the StarkFi auth server for email login, signing and gas sponsorship. The hosted default is offline; run your own from server/. Not needed with a local wallet.",
+					"description": "URL of the StarkFi auth server for email login, signing and gas sponsorship. There is no public one, so run your own from server/. Not needed with a local wallet.",
 					"placeholder": "http://localhost:3001"
 				},
 				{
