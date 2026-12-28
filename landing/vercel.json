@@ -6,7 +6,7 @@
 			"headers": [
 				{
 					"key": "Content-Security-Policy",
-					"value": "default-src 'self'; script-src 'self' https://www.googletagmanager.com; img-src 'self' https://www.googletagmanager.com https://*.google-analytics.com; connect-src https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+					"value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://va.vercel-scripts.com; img-src 'self' https://www.googletagmanager.com https://*.google-analytics.com; connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com https://va.vercel-scripts.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 				},
 				{ "key": "Strict-Transport-Security", "value": "max-age=63072000" },
 				{ "key": "X-Content-Type-Options", "value": "nosniff" },
